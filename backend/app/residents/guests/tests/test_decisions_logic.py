@@ -640,5 +640,73 @@ def test_provost_yes_then_offboard_only_roommate_approves_the_stay(
         )
         assert active_roommate_user_ids(connection, HOST_ID) == []
         assert _parent(connection, STAY_ID)[0] == "approved"
+        audit = connection.execute(
+            "SELECT action FROM audit_log WHERE entity_id = ? AND action = 'guest_stay.approved'",
+            (STAY_ID,),
+        ).fetchone()
+        assert audit is not None
+        notice = connection.execute(
+            """
+            SELECT kind, decision FROM resident_notifications
+            WHERE record_id = ? AND resident_id = ?
+            """,
+            (STAY_ID, HOST_ID),
+        ).fetchone()
+        assert tuple(notice) == ("guest_stay_decided", "approved")
+    finally:
+        connection.close()
+
+
+def test_host_move_to_empty_room_approves_when_provost_already_said_yes(
+    database_path: Path,
+) -> None:
+    """Moving the host into a room with no roommate re-checks her pending stays."""
+    from app.residents.guests.decisions import refresh_pending_guest_approvals_for_room
+    from app.shared import clock
+
+    connection = _open(database_path)
+    connection.row_factory = sqlite3.Row
+    try:
+        _park_second_roommate(connection)
+        # Leave SPARE empty so the host can move there alone.
+        connection.execute(
+            "UPDATE residents SET room_id = ?, updated_at = ? WHERE user_id = ?",
+            (OTHER_ROOM, CREATED, ROOMMATE_B),
+        )
+        _insert_stay(connection, STAY_ID, HOST_ID)
+        assert (
+            _decide(
+                connection,
+                actor_user_id=PROVOST_ID,
+                role="provost",
+                decision="approved",
+                now_text=NOW,
+            )
+            == "pending"
+        )
+        left_room = ROOM_ID
+        connection.execute(
+            "UPDATE residents SET room_id = ?, updated_at = ? WHERE user_id = ?",
+            (SPARE_ROOM, LATER, HOST_ID),
+        )
+        now_text = clock.format_instant(clock.parse_instant(LATER))
+        jobs_left = refresh_pending_guest_approvals_for_room(
+            connection, room_id=left_room, now_text=now_text
+        )
+        assert jobs_left == []
+        assert _parent(connection, STAY_ID)[0] == "pending"
+        jobs_new = refresh_pending_guest_approvals_for_room(
+            connection, room_id=SPARE_ROOM, now_text=now_text
+        )
+        assert len(jobs_new) == 1
+        assert _parent(connection, STAY_ID)[0] == "approved"
+        notice = connection.execute(
+            """
+            SELECT kind, decision FROM resident_notifications
+            WHERE record_id = ? AND resident_id = ?
+            """,
+            (STAY_ID, HOST_ID),
+        ).fetchone()
+        assert tuple(notice) == ("guest_stay_decided", "approved")
     finally:
         connection.close()

@@ -530,11 +530,22 @@ def refresh_pending_guest_approvals_for_room(
     *,
     room_id: str,
     now_text: str,
-) -> int:
-    """Approve pending stays in this room when the provost already said yes and no roommate is left to ask."""
+) -> list:
+    """Approve pending stays hosted from this room when the hall yes is in and no roommate remains.
+
+    Writes the same audit and host inbox row as a staff approve. Returns push jobs
+    for the caller to dispatch after commit.
+    """
+    from app.residents.guests.records import record_guest_stay
+    from app.residents.notifications.records import record_decision
+    from app.shared.push import PushJob
+
     stays = connection.execute(
         """
-        SELECT guest_stays.id AS id, guest_stays.host_resident_id AS host_resident_id
+        SELECT
+          guest_stays.id AS id,
+          guest_stays.host_resident_id AS host_resident_id,
+          guest_stays.guest_name AS guest_name
         FROM guest_stays
         JOIN residents ON residents.user_id = guest_stays.host_resident_id
         WHERE guest_stays.status = 'pending'
@@ -543,7 +554,7 @@ def refresh_pending_guest_approvals_for_room(
         """,
         (room_id,),
     ).fetchall()
-    moved = 0
+    jobs: list[PushJob] = []
     for stay in stays:
         provost = _approving_provost(connection, stay["id"])
         if provost is None:
@@ -551,5 +562,30 @@ def refresh_pending_guest_approvals_for_room(
         if not _roommates_have_approved(connection, stay["id"], stay["host_resident_id"]):
             continue
         _mark_approved(connection, stay["id"], provost[0], provost[1], now_text)
-        moved += 1
-    return moved
+        provost_name = connection.execute(
+            "SELECT full_name FROM users WHERE id = ?",
+            (provost[0],),
+        ).fetchone()
+        by_name = provost_name[0] if provost_name is not None else "the Hall Office"
+        record_guest_stay(
+            connection,
+            now_text,
+            provost[0],
+            "guest_stay.approved",
+            stay["id"],
+            f"{by_name} approved a guest stay for {stay['guest_name']}.",
+        )
+        jobs.append(
+            record_decision(
+                connection,
+                kind="guest_stay_decided",
+                record_id=stay["id"],
+                resident_id=stay["host_resident_id"],
+                decision="approved",
+                now_text=now_text,
+                what=f"guest stay for {stay['guest_name']}",
+                noun="guest stay",
+                by_name=by_name,
+            )
+        )
+    return jobs

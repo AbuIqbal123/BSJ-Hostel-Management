@@ -7,19 +7,20 @@ import sqlite3
 import uuid
 from typing import Annotated, Literal, Self
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, BackgroundTasks, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.residents.departure import end_residency, leave_message
 from app.residents.guests.decisions import refresh_pending_guest_approvals_for_room
 from app.shared.page import PageDep
-from app.shared import clock
+from app.shared import clock, push
 from app.shared.audit import record_audit
 from app.shared.auth.accounts import end_access, insert_user
 from app.shared.auth.roles import can_suspend
 from app.shared.auth.routes import ConnectionDep
 from app.shared.db import INTEGRITY_ERRORS
 from app.shared.errors import ApiError
+from app.shared.push import PushJob
 from app.staff.office.records import (
     HallPass,
     ResidentAccount,
@@ -87,13 +88,17 @@ def _require_provost(role: str) -> None:
 
 
 def _offboard_result(
-    connection: sqlite3.Connection, resident_id: str, actor_id: str
+    connection: sqlite3.Connection,
+    resident_id: str,
+    actor_id: str,
+    push_jobs: list[PushJob],
 ) -> OffboardResult:
     refusal = end_residency(
         connection,
         resident_id,
         actor_user_id=actor_id,
         kind="provost",
+        push_jobs=push_jobs,
     )
     if refusal is None:
         return OffboardResult(id=resident_id, outcome="ok")
@@ -207,12 +212,15 @@ def admin_offboard_residents(
     body: OffboardRequest,
     account: OfficeDep,
     connection: ConnectionDep,
+    background_tasks: BackgroundTasks,
 ) -> OffboardBatch:
     _require_provost(account.role)
+    jobs: list[PushJob] = []
     results = [
-        _offboard_result(connection, resident_id, account.id)
+        _offboard_result(connection, resident_id, account.id, jobs)
         for resident_id in body.resident_ids
     ]
+    background_tasks.add_task(push.dispatch, jobs)
     return OffboardBatch(results=results)
 
 
@@ -225,17 +233,21 @@ def admin_offboard_resident(
     resident_id: str,
     account: OfficeDep,
     connection: ConnectionDep,
+    background_tasks: BackgroundTasks,
 ) -> OffboardResult:
     _require_provost(account.role)
+    jobs: list[PushJob] = []
     refusal = end_residency(
         connection,
         resident_id,
         actor_user_id=account.id,
         kind="provost",
+        push_jobs=jobs,
     )
     if refusal is not None:
         status = 404 if refusal.code == "not_found" else 409
         raise ApiError(status, refusal.code, leave_message("provost", refusal))
+    background_tasks.add_task(push.dispatch, jobs)
     return OffboardResult(id=resident_id, outcome="ok")
 
 
@@ -257,6 +269,7 @@ def admin_update_resident(
     body: ResidentUpdate,
     account: OfficeDep,
     connection: ConnectionDep,
+    background_tasks: BackgroundTasks,
 ) -> ResidentAccount:
     current = load_resident_account(connection, resident_id)
     if current is None:
@@ -344,11 +357,21 @@ def admin_update_resident(
         raise
 
     if left_room_id is not None:
-        refresh_pending_guest_approvals_for_room(
+        jobs = refresh_pending_guest_approvals_for_room(
             connection,
             room_id=left_room_id,
             now_text=now_text,
         )
+        new_room_id = changes.get("room_id")
+        if isinstance(new_room_id, str) and new_room_id != left_room_id:
+            jobs.extend(
+                refresh_pending_guest_approvals_for_room(
+                    connection,
+                    room_id=new_room_id,
+                    now_text=now_text,
+                )
+            )
+        background_tasks.add_task(push.dispatch, jobs)
 
     new_status = changes.get("status")
     if new_status == "suspended" and current.status != "suspended":

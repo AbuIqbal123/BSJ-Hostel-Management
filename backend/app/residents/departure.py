@@ -62,6 +62,7 @@ def end_residency(
     *,
     actor_user_id: str,
     kind: LeaveKind,
+    push_jobs: list | None = None,
 ) -> LeaveRefusal | None:
     row = connection.execute(
         """
@@ -161,11 +162,13 @@ def end_residency(
         ),
     )
     clear_identity_document(connection, resident_id)
-    refresh_pending_guest_approvals_for_room(
+    jobs = refresh_pending_guest_approvals_for_room(
         connection,
         room_id=left_room_id,
         now_text=now_text,
     )
+    if push_jobs is not None:
+        push_jobs.extend(jobs)
     if kind == "self":
         action = "resident.deleted"
         summary = "The resident deleted her account."
