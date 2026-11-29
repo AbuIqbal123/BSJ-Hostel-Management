@@ -118,6 +118,16 @@ describe("ordinary hours from hall settings", () => {
     expect(hallDay(nextBack)).toBe("2026-11-06");
     expect(nextLeave.toISOString()).toBe(hallAt("2026-11-06", 6, 0).toISOString());
     expect(nextBack.toISOString()).toBe(hallAt("2026-11-06", 18, 30).toISOString());
+
+    // Last half-hour: Leave must stay strictly before Return (not both at 18:30).
+    jest.setSystemTime(hallAt("2026-11-05", 18, 5));
+    const lateLeave = proposalLeave(artifactHours);
+    const lateBack = proposalReturn(artifactHours);
+    expect(lateBack.getTime()).toBeGreaterThan(lateLeave.getTime());
+    expect(hallDay(lateLeave)).toBe("2026-11-06");
+    expect(hallDay(lateBack)).toBe("2026-11-06");
+    expect(lateLeave.toISOString()).toBe(hallAt("2026-11-06", 6, 0).toISOString());
+    expect(lateBack.toISOString()).toBe(hallAt("2026-11-06", 18, 30).toISOString());
   });
 
   it("proposes late-night Leave and Back as future times on the same night", () => {

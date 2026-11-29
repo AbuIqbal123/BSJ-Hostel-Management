@@ -150,7 +150,11 @@ export function proposalLeave(hours: OrdinaryHours | null, daySource: Date = hal
     }
     const end = ordinaryEnd(hours, day);
     if (end.getTime() > now.getTime()) {
-      return soonWithin(now, end);
+      const leave = soonWithin(now, end);
+      // Leave must stay strictly before Return (ordinary end). Otherwise roll.
+      if (leave.getTime() < end.getTime()) {
+        return leave;
+      }
     }
     day = shiftHallDay(day, 1);
   }
@@ -164,7 +168,12 @@ export function proposalReturn(hours: OrdinaryHours | null, daySource: Date = ha
   for (let i = 0; i < 3; i += 1) {
     const end = ordinaryEnd(hours, day);
     if (end.getTime() > now.getTime()) {
-      return end;
+      const start = ordinaryStart(hours, day);
+      // Keep paired with proposalLeave: same-day Back only when Leave can still
+      // land strictly before the ordinary end.
+      if (start.getTime() > now.getTime() || soonWithin(now, end).getTime() < end.getTime()) {
+        return end;
+      }
     }
     day = shiftHallDay(day, 1);
   }
