@@ -361,6 +361,8 @@ def admin_update_resident(
             connection,
             room_id=left_room_id,
             now_text=now_text,
+            trigger_actor_user_id=account.id,
+            trigger_reason="a roommate was offboarded or moved out of the room",
         )
         new_room_id = changes.get("room_id")
         if isinstance(new_room_id, str) and new_room_id != left_room_id:
@@ -369,6 +371,8 @@ def admin_update_resident(
                     connection,
                     room_id=new_room_id,
                     now_text=now_text,
+                    trigger_actor_user_id=account.id,
+                    trigger_reason="the host moved to a new room",
                 )
             )
         background_tasks.add_task(push.dispatch, jobs)

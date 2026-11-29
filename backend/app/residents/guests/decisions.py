@@ -531,6 +531,8 @@ def refresh_pending_guest_approvals_for_room(
     *,
     room_id: str,
     now_text: str,
+    trigger_actor_user_id: str | None = None,
+    trigger_reason: str | None = None,
 ) -> list:
     """Approve pending stays hosted from this room when the hall yes is in and no roommate remains.
 
@@ -538,7 +540,7 @@ def refresh_pending_guest_approvals_for_room(
     for the caller to dispatch after commit.
     """
     from app.residents.guests.records import record_guest_stay
-    from app.residents.notifications.records import record_decision
+    from app.residents.notifications.records import record_decision, record_roommate_requests
     from app.shared.push import PushJob
 
     stays = connection.execute(
@@ -546,7 +548,9 @@ def refresh_pending_guest_approvals_for_room(
         SELECT
           guest_stays.id AS id,
           guest_stays.host_resident_id AS host_resident_id,
-          guest_stays.guest_name AS guest_name
+          guest_stays.guest_name AS guest_name,
+          guest_stays.guest_start_date AS guest_start_date,
+          guest_stays.guest_end_date AS guest_end_date
         FROM guest_stays
         JOIN residents ON residents.user_id = guest_stays.host_resident_id
         WHERE guest_stays.status = 'pending'
@@ -560,7 +564,47 @@ def refresh_pending_guest_approvals_for_room(
         provost = _approving_provost(connection, stay["id"])
         if provost is None:
             continue
-        if not _roommates_have_approved(connection, stay["id"], stay["host_resident_id"]):
+        required_roommates = set(active_roommate_user_ids(connection, stay["host_resident_id"]))
+        decided_roommates = {
+            row[0]
+            for row in connection.execute(
+                """
+                SELECT actor_user_id
+                FROM guest_stay_decisions
+                WHERE guest_stay_id = ?
+                  AND role = 'roommate'
+                """,
+                (stay["id"],),
+            ).fetchall()
+        }
+        missing_roommates = sorted(required_roommates - decided_roommates)
+        if missing_roommates:
+            jobs.extend(
+                record_roommate_requests(
+                    connection,
+                    record_id=stay["id"],
+                    roommate_user_ids=[
+                        roommate_id
+                        for roommate_id in missing_roommates
+                        if connection.execute(
+                            """
+                            SELECT 1
+                            FROM resident_notifications
+                            WHERE kind = 'guest_stay_roommate_requested'
+                              AND record_id = ?
+                              AND resident_id = ?
+                              AND actor_user_id = ''
+                            """,
+                            (stay["id"], roommate_id),
+                        ).fetchone()
+                        is None
+                    ],
+                    guest_name=stay["guest_name"],
+                    guest_start_date=stay["guest_start_date"],
+                    guest_end_date=stay["guest_end_date"],
+                    now_text=now_text,
+                )
+            )
             continue
         if not _mark_approved(connection, stay["id"], provost[0], provost[1], now_text):
             continue
@@ -569,13 +613,19 @@ def refresh_pending_guest_approvals_for_room(
             (provost[0],),
         ).fetchone()
         by_name = provost_name[0] if provost_name is not None else "the Hall Office"
+        audit_actor = trigger_actor_user_id or provost[0]
+        reason_tail = (
+            f" after {trigger_reason}."
+            if trigger_reason is not None and trigger_reason.strip()
+            else "."
+        )
         record_guest_stay(
             connection,
             now_text,
-            provost[0],
+            audit_actor,
             "guest_stay.approved",
             stay["id"],
-            f"{by_name} approved a guest stay for {stay['guest_name']}.",
+            f"{by_name} approved a guest stay for {stay['guest_name']}{reason_tail}",
         )
         jobs.append(
             record_decision(

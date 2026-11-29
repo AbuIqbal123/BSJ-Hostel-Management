@@ -166,6 +166,8 @@ def end_residency(
         connection,
         room_id=left_room_id,
         now_text=now_text,
+        trigger_actor_user_id=actor_user_id,
+        trigger_reason="a roommate was offboarded",
     )
     if push_jobs is not None:
         push_jobs.extend(jobs)
