@@ -157,6 +157,7 @@ def _insert_message(
           driver, status, provider_reference, error, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         {conflict}
+        RETURNING id
         """,
         (
             message_id,
@@ -176,7 +177,9 @@ def _insert_message(
             now_text,
         ),
     )
-    if cursor.rowcount != 1:
+    # The id after the write. A digest retry keeps the original row.
+    stored = cursor.fetchone()
+    if stored is None:
         return False
     record_audit(
         connection,
@@ -184,7 +187,7 @@ def _insert_message(
         actor_user_id,
         _AUDIT[notice_type],
         "guardian_message",
-        message_id,
+        stored["id"],
         summary,
     )
     return True
