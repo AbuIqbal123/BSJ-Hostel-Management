@@ -216,7 +216,7 @@ function GuestForm({ existing }: { existing?: GuestStay }) {
     if (picked.status !== "picked") {
       return;
     }
-    const prepared = await prepareUpload(picked.source);
+    const prepared = await prepareUpload(picked.source, "identity");
     if (!prepared.ok) {
       setError(prepared.message);
       return;

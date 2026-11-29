@@ -28,6 +28,10 @@ describe("payment file rules", () => {
     expect(contentType("jpeg")).toBe("image/jpeg");
     expect(uploadName("jpeg", "folder/receipt.heic")).not.toMatch(/heic/i);
     expect(uploadName("jpeg", "Screenshot 1.png")).toBe("receipt.jpg");
+    expect(uploadName("jpeg", "IMG.HEIC", "identity")).toBe("IMG.jpg");
+    expect(uploadName("jpeg", "folder/student-id.png", "identity")).toBe("student-id.jpg");
+    expect(uploadName("jpeg", "", "identity")).toBe("ID document.jpg");
+    expect(uploadName("pdf", "passport.PDF", "identity")).toBe("passport.PDF");
   });
 
   it("refuses a PDF over 2 MiB with the receipt sentence and accepts exactly 2 MiB", () => {

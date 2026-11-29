@@ -229,8 +229,17 @@ function ResultCard({ result, onNext }: { result: ScanResult | null; onNext: () 
   );
 }
 
-function ManualEntry({ onSubmit, busy }: { onSubmit: (code: string) => void; busy: boolean }) {
-  const [code, setCode] = useState("");
+function ManualEntry({
+  code,
+  onChangeCode,
+  onSubmit,
+  busy,
+}: {
+  code: string;
+  onChangeCode: (code: string) => void;
+  onSubmit: (code: string) => void;
+  busy: boolean;
+}) {
   const ready = code.trim().length > 0 && !busy;
   return (
     <View style={styles.manual}>
@@ -238,7 +247,7 @@ function ManualEntry({ onSubmit, busy }: { onSubmit: (code: string) => void; bus
         testID="scan-code"
         label="Hall pass code"
         value={code}
-        onChangeText={setCode}
+        onChangeText={onChangeCode}
         autoCapitalize="none"
         returnKeyType="go"
         onSubmitEditing={() => ready && onSubmit(code.trim())}
@@ -252,6 +261,8 @@ function NoCamera(props: {
   denied: boolean;
   canAsk: boolean;
   onAsk: () => void;
+  code: string;
+  onChangeCode: (code: string) => void;
   onSubmit: (code: string) => void;
   busy: boolean;
 }) {
@@ -274,7 +285,12 @@ function NoCamera(props: {
           <HallButton kind="secondary" label="Open settings" onPress={() => void Linking.openSettings()} />
         )
       ) : null}
-      <ManualEntry onSubmit={props.onSubmit} busy={props.busy} />
+      <ManualEntry
+        code={props.code}
+        onChangeCode={props.onChangeCode}
+        onSubmit={props.onSubmit}
+        busy={props.busy}
+      />
     </View>
   );
 }
@@ -289,6 +305,7 @@ export default function ScanScreen() {
   const [focused, setFocused] = useState(true);
   const [broken, setBroken] = useState(false);
   const [card, setCard] = useState<Card>(null);
+  const [manualCode, setManualCode] = useState("");
   const last = useRef({ code: "", at: 0 });
   const seq = useRef(0);
   const shown = useRef(false);
@@ -324,6 +341,7 @@ export default function ScanScreen() {
   const next = useCallback(() => {
     shown.current = false;
     last.current.at = Date.now();
+    setManualCode("");
     setCard(null);
   }, []);
 
@@ -339,6 +357,8 @@ export default function ScanScreen() {
           denied={!permission.granted}
           canAsk={permission.canAskAgain}
           onAsk={() => void requestPermission()}
+          code={manualCode}
+          onChangeCode={setManualCode}
           onSubmit={(code) => void submit(code)}
           busy={reading}
         />

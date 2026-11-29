@@ -18,7 +18,13 @@ import { HallButton } from "@/components/hall-button";
 import { StatusPill } from "@/components/status-pill";
 import { TextField } from "@/components/text-field";
 import { HALL_ZONE, formatClockDay, formatWhenParts, hallNow, utcInstant } from "@/format-when";
-import { WhenField, hallDay, sameNight } from "@/outing-when";
+import {
+  WhenField,
+  hallDay,
+  proposalLateLeave,
+  proposalLateReturn,
+  sameNight,
+} from "@/outing-when";
 import {
   homeDepartureAt,
   homeReturnAt,
@@ -155,12 +161,23 @@ function PermissionForm({
   const [backOn, setBackOn] = useState<Date | null>(
     existing && kind === "home_going" ? new Date(existing.expectedReturnAt) : null,
   );
-  const [leaveAt, setLeaveAt] = useState<Date | null>(
-    existing && kind === "late_night" ? new Date(existing.departureAt) : null,
-  );
-  const [backBy, setBackBy] = useState<Date | null>(
-    existing && kind === "late_night" ? new Date(existing.expectedReturnAt) : null,
-  );
+  const lateDefaults = useRef<{ leave: Date; back: Date } | null>(null);
+  if (kind === "late_night" && !existing && lateDefaults.current === null) {
+    const leave = proposalLateLeave();
+    lateDefaults.current = { leave, back: proposalLateReturn(leave) };
+  }
+  const [leaveAt, setLeaveAt] = useState<Date | null>(() => {
+    if (existing && kind === "late_night") {
+      return new Date(existing.departureAt);
+    }
+    return lateDefaults.current?.leave ?? null;
+  });
+  const [backBy, setBackBy] = useState<Date | null>(() => {
+    if (existing && kind === "late_night") {
+      return new Date(existing.expectedReturnAt);
+    }
+    return lateDefaults.current?.back ?? null;
+  });
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
   const pending = useRef(false);
