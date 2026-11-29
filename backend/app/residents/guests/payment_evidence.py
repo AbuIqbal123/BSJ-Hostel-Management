@@ -2,176 +2,52 @@
 
 The server stores the bytes it was given. It does not convert them.
 The type comes from the file header, not from the client's Content-Type.
+Sniffing and the multipart size cap live in app.shared.documents.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from typing import Any
 
-from python_multipart.exceptions import FormParserError
-from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.requests import Request
 
-from app.shared.errors import ApiError
+from app.shared import documents
 
-MAX_EVIDENCE_BYTES = 2 * 1024 * 1024
-# The request is the file plus one multipart wrapper. The file itself stays at 2 MiB.
-_MULTIPART_ALLOWANCE = 8 * 1024
-
-_JPEG = b"\xff\xd8\xff"
-_PNG = b"\x89PNG\r\n\x1a\n"
-_PDF = b"%PDF-"
-
-_TYPES = (
-    (_JPEG, "image/jpeg", "jpg"),
-    (_PNG, "image/png", "png"),
-    (_PDF, "application/pdf", "pdf"),
-)
+MAX_EVIDENCE_BYTES = documents.MAX_UPLOAD_BYTES
 
 _EMPTY = "Evidence file is empty."
 _TRUNCATED = "Evidence file is incomplete."
 _UNSUPPORTED = "Evidence must be a JPEG, PNG, or PDF."
 _TOO_LARGE = "Evidence file must be at most 2 MiB."
-
-
-class _EvidenceCapture:
-    """The `evidence` file part, stopped once it passes the size limit."""
-
-    def __init__(self) -> None:
-        self.filename: str | None = None
-        self.chunks: list[bytes] = []
-        self.size = 0
-        self.too_big = False
-        self.saw_file = False
-        self._field = bytearray()
-        self._value = bytearray()
-        self._capturing = False
-
-    def on_part_begin(self) -> None:
-        self._capturing = False
-        self._field.clear()
-        self._value.clear()
-
-    def on_header_field(self, data: bytes, start: int, end: int) -> None:
-        self._field.extend(data[start:end])
-
-    def on_header_value(self, data: bytes, start: int, end: int) -> None:
-        self._value.extend(data[start:end])
-
-    def on_header_end(self) -> None:
-        if bytes(self._field).lower() == b"content-disposition":
-            _, options = parse_options_header(bytes(self._value))
-            if options.get(b"name") == b"evidence" and b"filename" in options:
-                self.saw_file = True
-                self._capturing = True
-                self.filename = options[b"filename"].decode("utf-8", "replace")
-        self._field.clear()
-        self._value.clear()
-
-    def on_headers_finished(self) -> None:
-        return None
-
-    def on_part_data(self, data: bytes, start: int, end: int) -> None:
-        if not self._capturing or self.too_big:
-            return
-        piece = bytes(data[start:end])
-        self.size += len(piece)
-        if self.size > MAX_EVIDENCE_BYTES:
-            self.too_big = True
-            self.chunks.clear()
-            return
-        self.chunks.append(piece)
-
-    def on_part_end(self) -> None:
-        self._capturing = False
-
-    def on_end(self) -> None:
-        return None
-
-    def callbacks(self) -> dict[str, Any]:
-        return {
-            "on_part_begin": self.on_part_begin,
-            "on_part_data": self.on_part_data,
-            "on_part_end": self.on_part_end,
-            "on_header_field": self.on_header_field,
-            "on_header_value": self.on_header_value,
-            "on_header_end": self.on_header_end,
-            "on_headers_finished": self.on_headers_finished,
-            "on_end": self.on_end,
-        }
-
-
-def _declared_length(request: Request) -> int | None:
-    raw = request.headers.get("content-length")
-    if raw is None:
-        return None
-    try:
-        return int(raw)
-    except ValueError:
-        return None
+_FIELD = "evidence"
+_STORED_TYPES = {content_type for _magic, content_type, _ext in documents.ALLOWED_UPLOAD_TYPES}
 
 
 async def read_limited_evidence(request: Request) -> tuple[bytes, str | None]:
     """File bytes and filename. 413 as soon as the body passes the limit."""
-    declared = _declared_length(request)
-    if declared is not None and declared > MAX_EVIDENCE_BYTES + _MULTIPART_ALLOWANCE:
-        raise ApiError(413, "payload_too_large", _TOO_LARGE, field="evidence")
-    _, params = parse_options_header(request.headers.get("content-type"))
-    boundary = params.get(b"boundary")
-    if boundary is None:
-        raise ApiError(422, "validation_error", _EMPTY, field="evidence")
-    capture = _EvidenceCapture()
-    parser = MultipartParser(boundary, capture.callbacks())
-    cap = MAX_EVIDENCE_BYTES + _MULTIPART_ALLOWANCE
-    received = 0
-    try:
-        async for chunk in request.stream():
-            received += len(chunk)
-            if received > cap or capture.too_big:
-                raise ApiError(413, "payload_too_large", _TOO_LARGE, field="evidence")
-            parser.write(chunk)
-            if capture.too_big:
-                raise ApiError(413, "payload_too_large", _TOO_LARGE, field="evidence")
-        parser.finalize()
-    except FormParserError as exc:
-        raise ApiError(422, "validation_error", _EMPTY, field="evidence") from exc
-    if capture.too_big:
-        raise ApiError(413, "payload_too_large", _TOO_LARGE, field="evidence")
-    if not capture.saw_file:
-        raise ApiError(422, "validation_error", _EMPTY, field="evidence")
-    return b"".join(capture.chunks), capture.filename
+    return await documents.read_limited_multipart_file(
+        request,
+        field_name=_FIELD,
+        empty=_EMPTY,
+        too_large=_TOO_LARGE,
+    )
 
 
 def sniff_content_type(content: bytes) -> str:
     """Return the stored type, or raise 413, 415, or 422."""
-    if len(content) > MAX_EVIDENCE_BYTES:
-        raise ApiError(413, "payload_too_large", _TOO_LARGE, field="evidence")
-    if not content:
-        raise ApiError(422, "validation_error", _EMPTY, field="evidence")
-    for magic, content_type, _ext in _TYPES:
-        if content.startswith(magic):
-            return content_type
-    for magic, _content_type, _ext in _TYPES:
-        if magic.startswith(content):
-            raise ApiError(422, "validation_error", _TRUNCATED, field="evidence")
-    raise ApiError(415, "unsupported_media_type", _UNSUPPORTED, field="evidence")
+    return documents.sniff_content_type(
+        content,
+        field=_FIELD,
+        empty=_EMPTY,
+        truncated=_TRUNCATED,
+        unsupported=_UNSUPPORTED,
+        too_large=_TOO_LARGE,
+    )
 
 
 def display_filename(filename: str | None) -> str:
     """A name for the screen. Path characters are removed. At most 255 characters."""
-    raw = (filename or "").replace("\\", "/").split("/")[-1]
-    raw = raw.replace("\x00", "").strip()
-    if not raw:
-        raw = "evidence"
-    return raw[:255]
-
-
-def extension_for(content_type: str) -> str:
-    for _magic, stored, ext in _TYPES:
-        if stored == content_type:
-            return ext
-    return "bin"
+    return documents.display_filename(filename, fallback="evidence")
 
 
 def save_evidence(
@@ -234,7 +110,7 @@ def load_evidence(
         (guest_stay_id,),
     ).fetchone()
     content_type = None if meta is None else meta["payment_evidence_content_type"]
-    if content_type not in {item[1] for item in _TYPES}:
+    if content_type not in _STORED_TYPES:
         return None
     content = blob["content"]
     if isinstance(content, memoryview):
@@ -250,4 +126,4 @@ def clear_evidence(connection: sqlite3.Connection, guest_stay_id: str) -> None:
 
 
 def download_name(guest_stay_id: str, content_type: str) -> str:
-    return f"payment-evidence-{guest_stay_id}.{extension_for(content_type)}"
+    return f"payment-evidence-{guest_stay_id}.{documents.extension_for(content_type)}"

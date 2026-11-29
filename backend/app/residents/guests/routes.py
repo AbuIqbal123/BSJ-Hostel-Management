@@ -5,8 +5,10 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import date
+from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.shared.page import PageDep
@@ -16,6 +18,17 @@ from app.residents.guests.decisions import (
     StayNotPendingError,
     active_roommate_user_ids,
     apply_decision,
+)
+from app.residents.guests.identity import (
+    DECISION_REQUIRED,
+    identity_file_response,
+    identity_required,
+    identity_stored,
+    load_guest_identity,
+    load_guest_identity_file,
+    missing_document,
+    not_editable,
+    save_guest_identity,
 )
 from app.residents.guests.records import (
     GuestStayBody,
@@ -29,6 +42,7 @@ from app.residents.guests.records import (
     record_guest_stay,
 )
 from app.residents.home.routes import ResidentDep
+from app.residents.identity.documents import IdentityUpload, read_identity_upload
 from app.residents.notifications.records import (
     record_decision,
     record_roommate_decision,
@@ -155,7 +169,6 @@ def submit_guest_stay(
     body: GuestStayCreate,
     account: ResidentDep,
     connection: ConnectionDep,
-    background_tasks: BackgroundTasks,
 ) -> GuestStayBody:
     start = _parse_date(body.guest_start_date, field="guest_start_date")
     end = _parse_date(body.guest_end_date, field="guest_end_date")
@@ -195,30 +208,6 @@ def submit_guest_stay(
         stay_id,
         f"{account.full_name} applied for a guest stay for {guest_name}.",
     )
-    jobs = [
-        request_push(
-            kind="guest_stay_requested",
-            record_id=stay_id,
-            resident_id=account.id,
-            resident_name=account.full_name,
-            room_label=account.room_label,
-            what=f"a guest stay for {guest_name}",
-        )
-    ]
-    roommates = active_roommate_user_ids(connection, account.id)
-    if roommates:
-        jobs.extend(
-            record_roommate_requests(
-                connection,
-                record_id=stay_id,
-                roommate_user_ids=roommates,
-                guest_name=guest_name,
-                guest_start_date=start,
-                guest_end_date=end,
-                now_text=now_text,
-            )
-        )
-    background_tasks.add_task(push.dispatch, jobs)
     stay = load_guest_stay(
         connection,
         stay_id,
@@ -436,6 +425,130 @@ def cancel_guest_stay(
     return stay
 
 
+def _announce_submitted(
+    connection,
+    background_tasks: BackgroundTasks,
+    *,
+    stay_id: str,
+    host_id: str,
+    host_name: str,
+    room_label: str | None,
+    guest_name: str,
+    start: str,
+    end: str,
+    now_text: str,
+) -> None:
+    """Tell staff and roommates once, when the identity document first lands."""
+    jobs = [
+        request_push(
+            kind="guest_stay_requested",
+            record_id=stay_id,
+            resident_id=host_id,
+            resident_name=host_name,
+            room_label=room_label,
+            what=f"a guest stay for {guest_name}",
+        )
+    ]
+    roommates = active_roommate_user_ids(connection, host_id)
+    if roommates:
+        jobs.extend(
+            record_roommate_requests(
+                connection,
+                record_id=stay_id,
+                roommate_user_ids=roommates,
+                guest_name=guest_name,
+                guest_start_date=start,
+                guest_end_date=end,
+                now_text=now_text,
+            )
+        )
+    background_tasks.add_task(push.dispatch, jobs)
+
+
+def _host_stay(connection, guest_stay_id: str, host_id: str):
+    row = connection.execute(
+        """
+        SELECT
+          id, host_resident_id, status, arrived_at, departed_at,
+          guest_name, guest_start_date, guest_end_date
+        FROM guest_stays
+        WHERE id = ?
+        """,
+        (guest_stay_id,),
+    ).fetchone()
+    if row is None or row["host_resident_id"] != host_id:
+        raise ApiError(404, "not_found", "That record was not found.")
+    return row
+
+
+@router.post("/me/guest-stays/{guest_stay_id}/identity-document")
+async def upload_guest_identity_document(
+    guest_stay_id: str,
+    upload: Annotated[IdentityUpload, Depends(read_identity_upload)],
+    account: ResidentDep,
+    connection: ConnectionDep,
+    background_tasks: BackgroundTasks,
+) -> JSONResponse:
+    row = _host_stay(connection, guest_stay_id, account.id)
+    if (
+        row["status"] not in {"pending", "approved"}
+        or row["arrived_at"] is not None
+        or row["departed_at"] is not None
+    ):
+        raise not_editable()
+    now_text = clock.format_instant(clock.utc_now())
+    created = save_guest_identity(
+        connection,
+        guest_stay_id=guest_stay_id,
+        upload=upload,
+        uploaded_by=account.id,
+        now_text=now_text,
+    )
+    if created and row["status"] == "pending":
+        _announce_submitted(
+            connection,
+            background_tasks,
+            stay_id=guest_stay_id,
+            host_id=account.id,
+            host_name=account.full_name,
+            room_label=account.room_label,
+            guest_name=row["guest_name"],
+            start=row["guest_start_date"],
+            end=row["guest_end_date"],
+            now_text=now_text,
+        )
+    meta = load_guest_identity(connection, guest_stay_id)
+    assert meta is not None
+    return JSONResponse(status_code=201 if created else 200, content=meta.as_dict())
+
+
+@router.get("/me/guest-stays/{guest_stay_id}/identity-document")
+def read_guest_identity_document(
+    guest_stay_id: str,
+    account: ResidentDep,
+    connection: ConnectionDep,
+) -> dict:
+    _host_stay(connection, guest_stay_id, account.id)
+    meta = load_guest_identity(connection, guest_stay_id)
+    if meta is None:
+        raise missing_document()
+    return meta.as_dict()
+
+
+@router.get("/me/guest-stays/{guest_stay_id}/identity-document/file")
+def download_guest_identity_document(
+    guest_stay_id: str,
+    account: ResidentDep,
+    connection: ConnectionDep,
+) -> Response:
+    _host_stay(connection, guest_stay_id, account.id)
+    loaded = load_guest_identity_file(connection, guest_stay_id)
+    if loaded is None:
+        raise missing_document()
+    content, content_type = loaded
+    return identity_file_response(content, content_type, guest_stay_id)
+
+
 def _pending_message(status: str) -> str:
     return (
         "Only a pending guest stay can be approved or rejected "
@@ -495,6 +608,8 @@ def decide_guest_stay_as_roommate(
         raise ApiError(403, "forbidden", _NOT_ROOMMATE)
     if existing["status"] != "pending":
         raise ApiError(409, "not_pending", _pending_message(existing["status"]))
+    if not identity_stored(connection, guest_stay_id):
+        raise identity_required(DECISION_REQUIRED)
     try:
         status = apply_decision(
             connection,

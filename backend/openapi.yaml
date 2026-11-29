@@ -23,7 +23,8 @@ info:
 
     The caller sends an access token as `Authorization: Bearer`, except on
     `GET /health`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, and
-    `POST /api/v1/auth/onboard`.
+    `POST /api/v1/auth/onboard`. `POST /api/v1/admin/sms/guest-digest` also
+    accepts `SMS_DIGEST_TOKEN` as that bearer when the secret is set.
 
     Access tokens last 15 minutes. Refresh tokens last 30 days. An access token
     whose `ver` claim does not match the account's `token_version` is refused
@@ -38,6 +39,13 @@ info:
     provost may still create residents. A warden or the provost creates staff;
     only the provost may create a provost.
     A resident username is the enrolment number.
+
+    A resident with no identity-document blob receives 403 `identity_document_required`
+    on every `/api/v1/me/` route except `POST /api/v1/me/identity-document` and
+    `GET /api/v1/me/identity-document`. `GET /api/v1/me/identity-document/file` stays
+    closed until the blob exists. Sign-in, refresh, logout, `GET /api/v1/auth/me`,
+    change-password, onboard, and `/api/v1/devices` are outside that gate. A warden
+    or the provost may store and download the file. Gate staff may not.
 
     Stored state and lifecycles live in `docs/database/database.md`. This file does not
     repeat the column list. The reading copy of this contract is `docs/api/api.md`.
@@ -59,7 +67,11 @@ tags:
       Sign-in, resident self-onboard, and the onboard room picker under /api/v1/auth. Staff accounts stay
       office-created. No guardian login. Do not confuse with Register (presence board).
   - name: Resident
-    description: The resident phone. Ordinary outings, home, destinations, and the hall pass.
+    description: >
+      The resident phone. Ordinary outings, home, destinations, the hall pass, and
+      her identity document under /api/v1/me. Without a stored identity document,
+      those routes return 403 identity_document_required except POST and GET
+      /api/v1/me/identity-document.
   - name: Permissions
     description: >
       Late-night and home-going permissions. Resident requests under /api/v1/me/permissions;
@@ -82,7 +94,10 @@ tags:
       Expo push tokens under /api/v1/devices for any signed-in account. Push is
       best effort and never blocks the request that caused it.
   - name: Hall office
-    description: Warden or provost for residents, staff, rooms, destinations, export, SMS log, and audit. Hall settings and notification templates stay with the provost.
+    description: >
+      Warden or provost for residents, staff, rooms, destinations, export, SMS log,
+      audit, and a resident's identity document. Hall settings and notification
+      templates stay with the provost. Gate staff cannot read the identity document.
 
 security:
   - bearerAuth: []
@@ -815,7 +830,7 @@ paths:
         Caller: resident. She confirms with her current password. The hall
         revokes her sessions, cancels planned outings and permissions and
         guest stays that have not arrived, frees her room, and removes the
-        name, phone, guardian, enrolment, and hall pass from the account.
+        name, phone, guardian, enrolment, hall pass, and identity document from the account.
         Sign-in with the old enrolment then fails. History the hall must keep
         stays, without her name. Refused while she is outside or a guest of
         hers is still in the hall.
@@ -848,6 +863,163 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "422":
           $ref: "#/components/responses/Unprocessable"
+
+  /api/v1/me/identity-document:
+    post:
+      tags: [Resident]
+      operationId: upload_my_identity_document
+      summary: Upload own identity document
+      description: |
+        Caller: resident. Multipart field `document`, form field `kind`
+        (`aadhaar`, `student_id`, or `passport`), and optional `note` of at most
+        200 characters. This route stays open when she has no document yet, so
+        signup can finish. The hall reads the file header and ignores the
+        client's content type. JPEG starts `FF D8 FF`, PNG starts
+        `89 50 4E 47 0D 0A 1A 0A`, and PDF starts `%PDF-`. Anything else is 415.
+        Maximum size is 2 MiB; a larger file is 413. An empty or truncated file
+        is 422. Replacing an existing file returns 200. The first file returns
+        201. The response is metadata only. The bytes are stored in
+        `resident_identity_documents`. Lists do not join that table.
+
+        A resident with no blob receives 403 `identity_document_required` on
+        every other `/api/v1/me/` route. The allowlist is this upload and
+        `GET /api/v1/me/identity-document`. Sign-in, refresh, logout,
+        `GET /api/v1/auth/me`, change-password, onboard, and `/api/v1/devices`
+        are not resident-scoped and stay available.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [document, kind]
+              properties:
+                document:
+                  type: string
+                  format: binary
+                  description: JPEG, PNG, or PDF, at most 2 MiB. The type is taken from the file header.
+                kind:
+                  type: string
+                  enum: [aadhaar, student_id, passport]
+                note:
+                  type: string
+                  maxLength: 200
+      responses:
+        "201":
+          description: The first identity document is stored. Metadata only.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityDocument"
+        "200":
+          description: A later upload replaced the stored document. Metadata only.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          description: The file is larger than 2 MiB. Code `payload_too_large`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "415":
+          description: The file header is not JPEG, PNG, or PDF. Code `unsupported_media_type`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: |
+            The file is missing, empty, or truncated, `kind` is not one of the
+            three labels, or `note` is longer than 200 characters. Code
+            `validation_error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    get:
+      tags: [Resident]
+      operationId: read_my_identity_document
+      summary: Own identity document metadata
+      description: |
+        Caller: resident. Metadata only, no bytes. Stays open when no document
+        is stored, and then returns 404 `not_found`. This is the other route on
+        the `identity_document_required` allowlist.
+      responses:
+        "200":
+          description: Stored metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No identity document is stored. Code `not_found`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/me/identity-document/file:
+    get:
+      tags: [Resident]
+      operationId: download_my_identity_document
+      summary: Download own identity document
+      description: |
+        Caller: resident. Not on the allowlist: without a blob this is 403
+        `identity_document_required`. With a blob, the response type is the
+        sniffed type. `Cache-Control` is `private, no-store`.
+        `X-Content-Type-Options` is `nosniff`. The download name is
+        `identity-document-<user id>.<ext>`.
+      responses:
+        "200":
+          description: The identity document bytes.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: private, no-store
+            X-Content-Type-Options:
+              schema:
+                type: string
+                example: nosniff
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: |
+            No blob yet. Code `identity_document_required`. A non-resident
+            receives `forbidden`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Metadata is missing for a stored blob. Code `not_found`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/v1/me/history:
     get:
@@ -1497,7 +1669,11 @@ paths:
         after today in Asia/Kolkata (by default, tomorrow or later). Inclusive
         days from start through end must be within `guest_max_inclusive_days`
         (by default, 7). Friday 18 September through Monday 21 September is 4 days.
-        Payment is not taken here.
+        Payment is not taken here. The stay is pending, and
+        `guest_identity_provided` is false. Roommates and staff are not told
+        until `POST /api/v1/me/guest-stays/{id}/identity-document` stores the
+        guest's identity document. Until that file exists, a decision returns
+        409 `identity_document_required`, and gate arrival does too.
       requestBody:
         required: true
         content:
@@ -1512,7 +1688,7 @@ paths:
               reason: Family wedding in Aligarh. Staying with Aisha, B-204.
       responses:
         "201":
-          description: Guest stay is pending. Payment is unpaid.
+          description: Guest stay is pending. Payment is unpaid. The guest identity document is not stored yet.
           content:
             application/json:
               schema:
@@ -1533,8 +1709,9 @@ paths:
         Caller: resident.
 
         Stays where she is a current active roommate of the host, the stay is
-        still `pending`, and she has not yet recorded a roommate decision.
-        Newest first. Each item is a GuestStaySummary card, including the
+        still `pending`, she has not yet recorded a roommate decision, and the
+        host has stored the guest's identity document. A stay with no document
+        is absent. Newest first. Each item is a GuestStaySummary card, including the
         host's name and room. Her own stays are absent. A stay leaves this
         list once she has decided, even while it is still pending on the
         provost.
@@ -1570,7 +1747,8 @@ paths:
         roommate receives 403 `forbidden`. A missing stay receives 404
         `not_found`. A stay that is not pending receives 409 `not_pending`.
         The same roommate deciding again while the stay is still pending
-        receives 409 `already_decided`.
+        receives 409 `already_decided`. A pending stay with no guest identity
+        document receives 409 `identity_document_required`.
       parameters:
         - $ref: "#/components/parameters/GuestStayId"
       requestBody:
@@ -1728,6 +1906,137 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /api/v1/me/guest-stays/{guest_stay_id}/identity-document:
+    post:
+      tags: [Guest Stays]
+      operationId: upload_guest_identity_document
+      summary: Upload a guest identity document
+      description: |
+        Caller: the host. Multipart field `document`, form field `kind`
+        (`aadhaar`, `student_id`, or `passport`), and optional `note` of at most
+        200 characters. The hall reads the file header and ignores the client's
+        content type. JPEG, PNG, or PDF, at most 2 MiB. The first file returns
+        201 and, while the stay is still pending, tells roommates and staff.
+        A replacement returns 200 and does not tell them again. Allowed while
+        the stay is pending or approved and the guest has not arrived.
+      parameters:
+        - $ref: "#/components/parameters/GuestStayId"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [document, kind]
+              properties:
+                document:
+                  type: string
+                  format: binary
+                kind:
+                  type: string
+                  enum: [aadhaar, student_id, passport]
+                note:
+                  type: string
+                  maxLength: 200
+      responses:
+        "201":
+          description: The first guest identity document is stored. Metadata only.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityDocument"
+        "200":
+          description: A later upload replaced the stored document. Metadata only.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The stay is not pending or approved, or the guest has arrived. Code `not_editable`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: The file is larger than 2 MiB. Code `payload_too_large`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "415":
+          description: The file header is not JPEG, PNG, or PDF. Code `unsupported_media_type`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The file, kind, or note is not acceptable. Code `validation_error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    get:
+      tags: [Guest Stays]
+      operationId: read_guest_identity_document
+      summary: Own guest identity document
+      description: |
+        Caller: the host. Metadata only. A roommate receives 404 `not_found`.
+        No document returns 404 `not_found`.
+      parameters:
+        - $ref: "#/components/parameters/GuestStayId"
+      responses:
+        "200":
+          description: Stored metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/me/guest-stays/{guest_stay_id}/identity-document/file:
+    get:
+      tags: [Guest Stays]
+      operationId: download_guest_identity_document
+      summary: Download own guest identity document
+      description: |
+        Caller: the host. `Cache-Control: private, no-store`. The download name
+        is `guest-identity-<stay id>.<ext>`.
+      parameters:
+        - $ref: "#/components/parameters/GuestStayId"
+      responses:
+        "200":
+          description: The stored file.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /api/v1/gate/scans:
     post:
@@ -2080,7 +2389,9 @@ paths:
       summary: Record guest arrival
       description: |
         Caller: gate, warden, or provost. The stay must be approved, paid, not
-        yet arrived, and today's hall date must fall within the stay. Guests are
+        yet arrived, and today's hall date must fall within the stay. The guest
+        identity document must already be stored; otherwise the call returns
+        409 `identity_document_required`. Guests are
         not scanned. Empty POST body; no client-supplied time.
         `arrival_time` equals `recorded_at` (same server clock tick).
       parameters:
@@ -2109,7 +2420,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "`guest_not_expected` or `payment_required`."
+          description: "`guest_not_expected`, `payment_required`, or `identity_document_required`."
           content:
             application/json:
               schema:
@@ -2549,9 +2860,10 @@ paths:
         Expo push token for the caller. Idempotent: the same token again is
         204. A token held by another account moves to the caller, because
         the phone changed hands. Push goes to residents (decisions on her
-        requests, and when she is late) and to wardens and the provost (new
-        permission or guest-stay requests, and a resident becoming late).
-        Gate accounts may register and receive nothing today.
+        requests, and when she is late), to wardens (a new permission
+        request), and to wardens and the provost (a new guest-stay request,
+        and a resident becoming late). Gate accounts may register and receive
+        nothing today.
       requestBody:
         required: true
         content:
@@ -2787,7 +3099,8 @@ paths:
         without needing `include_terminal`. `q` matches the guest's name, the
         host's name, or the host's room label. `block_id` is the block of the
         host's current room. Each item is a GuestStaySummary card; open GET by
-        id for the full GuestStay.
+        id for the full GuestStay. `bucket=pending` omits a stay until the
+        host has stored the guest's identity document.
       parameters:
         - name: bucket
           in: query
@@ -2854,6 +3167,64 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/v1/guest-stays/{guest_stay_id}/identity-document:
+    get:
+      tags: [Guest Stays]
+      operationId: read_guest_stay_identity
+      summary: Guest identity document for review
+      description: |
+        Caller: warden or provost. Metadata only. Gate staff receive 403
+        `forbidden`. No document returns 404 `not_found`.
+      parameters:
+        - $ref: "#/components/parameters/GuestStayId"
+      responses:
+        "200":
+          description: Stored metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/guest-stays/{guest_stay_id}/identity-document/file:
+    get:
+      tags: [Guest Stays]
+      operationId: download_guest_stay_identity
+      summary: Download a guest identity document
+      description: |
+        Caller: warden or provost. `Cache-Control: private, no-store`. The
+        download name is `guest-identity-<stay id>.<ext>`. Gate staff receive
+        403 `forbidden`.
+      parameters:
+        - $ref: "#/components/parameters/GuestStayId"
+      responses:
+        "200":
+          description: The stored file.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/guest-stays/{guest_stay_id}/decision:
     post:
       tags: [Guest Stays]
@@ -2876,7 +3247,8 @@ paths:
         the stay is approved until `status` is `approved`. A no sets
         `rejected` at once. Approval does not mark payment and does not clear
         or set arrival. The same person deciding again, while the stay is
-        still pending, returns 409 `already_decided`.
+        still pending, returns 409 `already_decided`. A pending stay with no
+        guest identity document returns 409 `identity_document_required`.
       parameters:
         - $ref: "#/components/parameters/GuestStayId"
       requestBody:
@@ -3150,6 +3522,40 @@ paths:
         "422":
           $ref: "#/components/responses/Unprocessable"
 
+  /api/v1/admin/residents/offboard:
+    post:
+      tags: [Hall office]
+      operationId: admin_offboard_residents
+      summary: Offboard residents
+      description: |
+        Caller: provost. Ends residency for each id, in order, at most 100.
+        Each resident reaches the same end state as deleting her own account.
+        The room is freed, sessions end, and the enrolment can be used again.
+        Outings, permissions, guest stays, and guardian messages already kept stay.
+        A resident who is outside, or who still has a guest in the hall, is
+        refused, and the others still leave. An unknown id is refused. A
+        resident who has already left is ok again, and that does not write
+        another audit row. A warden receives 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OffboardRequest"
+      responses:
+        "200":
+          description: One result per id, in the same order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OffboardBatch"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+
   /api/v1/admin/residents/{resident_id}:
     get:
       tags: [Hall office]
@@ -3239,6 +3645,177 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /api/v1/admin/residents/{resident_id}/offboard:
+    post:
+      tags: [Hall office]
+      operationId: admin_offboard_resident
+      summary: Offboard a resident
+      description: |
+        Caller: provost. Frees her room and revokes access, matching account
+        deletion. Refused while she is outside or a guest of hers is still
+        in the hall. History stays. Calling this again after she has left
+        returns ok and does not write another audit row.
+      parameters:
+        - $ref: "#/components/parameters/ResidentId"
+      responses:
+        "200":
+          description: She has left, or she had already left.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OffboardOk"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            She is outside, or a guest of hers is still in the hall.
+            Code `account_in_use`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/admin/residents/{resident_id}/identity-document:
+    post:
+      tags: [Hall office]
+      operationId: upload_resident_identity_document
+      summary: Upload a resident identity document
+      description: |
+        Caller: warden or provost. Same multipart as the resident upload
+        (`document`, `kind`, optional `note`). Used after office create, which
+        does not store a file. Upsert. 201 the first time, 200 when replacing.
+        Metadata only. Gate staff receive 403 `forbidden`.
+      parameters:
+        - $ref: "#/components/parameters/ResidentId"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [document, kind]
+              properties:
+                document:
+                  type: string
+                  format: binary
+                kind:
+                  type: string
+                  enum: [aadhaar, student_id, passport]
+                note:
+                  type: string
+                  maxLength: 200
+      responses:
+        "201":
+          description: The first identity document is stored. Metadata only.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityDocument"
+        "200":
+          description: A later upload replaced the stored document. Metadata only.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          description: The file is larger than 2 MiB. Code `payload_too_large`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "415":
+          description: The file header is not JPEG, PNG, or PDF. Code `unsupported_media_type`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+    get:
+      tags: [Hall office]
+      operationId: read_resident_identity_document
+      summary: Resident identity document metadata
+      description: |
+        Caller: warden or provost. Metadata only. 404 when no document is stored.
+        Gate staff receive 403 `forbidden`.
+      parameters:
+        - $ref: "#/components/parameters/ResidentId"
+      responses:
+        "200":
+          description: Stored metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No resident, or no identity document. Code `not_found`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/admin/residents/{resident_id}/identity-document/file:
+    get:
+      tags: [Hall office]
+      operationId: download_resident_identity_document
+      summary: Download a resident identity document
+      description: |
+        Caller: warden or provost. The response type is the sniffed type.
+        `Cache-Control` is `private, no-store`. `X-Content-Type-Options` is
+        `nosniff`. The download name is `identity-document-<user id>.<ext>`.
+        Gate staff receive 403 `forbidden`.
+      parameters:
+        - $ref: "#/components/parameters/ResidentId"
+      responses:
+        "200":
+          description: The identity document bytes.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: private, no-store
+            X-Content-Type-Options:
+              schema:
+                type: string
+                example: nosniff
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No resident, or no identity document. Code `not_found`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/v1/admin/staff:
     get:
@@ -3692,9 +4269,10 @@ paths:
       operationId: get_notifications
       summary: Hall notification settings
       description: |
-        Caller: provost only (same gate as hall settings). Returns the late and
-        return SMS templates used for guardian notices. Placeholders are listed
-        on `HallNotifications`.
+        Caller: provost only (same gate as hall settings). Returns guardian SMS
+        templates, the academic-year start, office digest phones, and the digest
+        hour. Placeholders are listed on `HallNotifications`. These fields are
+        not on hall settings.
       responses:
         "200":
           description: Notification settings.
@@ -3773,9 +4351,11 @@ paths:
       operationId: list_sms
       summary: SMS log
       description: |
-        Caller: warden or provost. Newest first. Each row is a late notice or a return notice
-        sent to the guardian phone. Optional `q` matches resident name, phone, or
-        body. Optional `notice_type`, `status`, and hall-day `from`/`to`.
+        Caller: warden or provost. Newest first. A row is a late notice, a return
+        notice, a third-late notice, a permission-approval notice, or a guest
+        digest. A digest row has no resident and no outing. Optional `q` matches
+        resident name, phone, or body. Optional `notice_type`, `status`, and
+        hall-day `from`/`to`.
       parameters:
         - name: q
           in: query
@@ -3788,7 +4368,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [late_notice, return_notice]
+            enum: [late_notice, return_notice, third_late, permission_approved, guest_digest]
         - name: status
           in: query
           required: false
@@ -3816,6 +4396,36 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SmsPage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/sms/guest-digest:
+    post:
+      tags: [Hall office]
+      operationId: post_guest_digest
+      summary: Send the guest-approval digest
+      description: |
+        Caller: provost, or `Authorization: Bearer` set to `SMS_DIGEST_TOKEN`
+        when that secret is configured. Records one mock SMS to each office
+        phone for guest stays that became approved (or later departed) after
+        the last successful digest, or since the start of the hall day when
+        none has succeeded. A second call on the same hall date does nothing.
+        No office phones, or no stays in that window, returns 204 and records
+        nothing. The body is at most 480 characters. When the lines do not fit
+        it ends with `+N more in app`. `guest_digest_hour` is the clock a later
+        job should use. This route does not check the hour, and Fly cron is
+        not enabled.
+      responses:
+        "200":
+          description: Digest recorded for this hall date.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GuestDigestResult"
+        "204":
+          description: Nothing new to send.
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -4117,7 +4727,8 @@ components:
             `permission_not_yet_valid`, `outing_not_yet_open`, `permission_overlap`,
             `duplicate_scan`, `resident_suspended`, `unknown_hall_pass`,
             `not_pending`, `already_decided`, `permission_in_use`, `not_cancellable`, `not_editable`, `guest_not_expected`, `guest_not_in_hall`,
-            `payment_required`, `payment_locked`, `account_in_use`.
+            `payment_required`, `payment_locked`, `account_in_use`,
+            `identity_document_required`.
         message:
           type: string
           description: Sentence the phone can show. Not a stack trace.
@@ -4163,6 +4774,30 @@ components:
       properties:
         refresh_token:
           type: string
+
+    IdentityDocument:
+      type: object
+      additionalProperties: false
+      required: [kind, note, original_name, content_type, uploaded_at, uploaded_by]
+      properties:
+        kind:
+          type: string
+          enum: [aadhaar, student_id, passport]
+        note:
+          type: [string, "null"]
+          maxLength: 200
+        original_name:
+          type: string
+          description: Display name. Path characters are removed. At most 255 characters.
+        content_type:
+          type: string
+          enum: [image/jpeg, image/png, application/pdf]
+        uploaded_at:
+          type: string
+          description: UTC instant `YYYY-MM-DDTHH:MM:SSZ`.
+        uploaded_by:
+          type: string
+          description: User id of the resident or the staff member who stored the file.
 
     DeleteAccountRequest:
       type: object
@@ -5683,6 +6318,7 @@ components:
         - waiting_on_roommate
         - waiting_on_provost
         - created_at
+        - guest_identity_provided
       properties:
         id:
           type: string
@@ -5809,6 +6445,11 @@ components:
         created_at:
           type: string
           format: date-time
+        guest_identity_provided:
+          type: boolean
+          description: |
+            True when the host has stored the guest's identity document.
+            Lists read this flag from the stay row and do not join the blob.
 
     GuestStaySummary:
       type: object
@@ -5827,6 +6468,7 @@ components:
         - status
         - payment_status
         - bucket
+        - guest_identity_provided
       properties:
         id:
           type: string
@@ -5851,6 +6493,11 @@ components:
           enum: [unpaid, paid]
         bucket:
           $ref: "#/components/schemas/GuestBucket"
+        guest_identity_provided:
+          type: boolean
+          description: |
+            True when the host has stored the guest's identity document.
+            The card does not include the file, the note, or the label.
 
     GuestStayPage:
       allOf:
@@ -6527,6 +7174,60 @@ components:
         hall_pass:
           $ref: "#/components/schemas/HallPass"
 
+    OffboardRequest:
+      type: object
+      additionalProperties: false
+      required: [resident_ids]
+      properties:
+        resident_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: Resident ids, at most 100, in the order to offboard.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 80
+
+    OffboardOk:
+      type: object
+      additionalProperties: false
+      required: [id, outcome]
+      properties:
+        id:
+          type: string
+        outcome:
+          type: string
+          enum: [ok]
+
+    OffboardRefused:
+      type: object
+      additionalProperties: false
+      required: [id, outcome, code, message]
+      properties:
+        id:
+          type: string
+        outcome:
+          type: string
+          enum: [refused]
+        code:
+          type: string
+          enum: [account_in_use, not_found]
+        message:
+          type: string
+
+    OffboardBatch:
+      type: object
+      additionalProperties: false
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            oneOf:
+              - $ref: "#/components/schemas/OffboardOk"
+              - $ref: "#/components/schemas/OffboardRefused"
+
     ResidentUpdate:
       type: object
       additionalProperties: false
@@ -6906,6 +7607,12 @@ components:
       required:
         - late_sms_template
         - return_sms_template
+        - third_late_sms_template
+        - permission_approved_sms_template
+        - guest_digest_sms_template
+        - academic_year_start
+        - office_sms_phones
+        - guest_digest_hour
       properties:
         late_sms_template:
           type: string
@@ -6913,6 +7620,31 @@ components:
         return_sms_template:
           type: string
           description: "Placeholders: {resident_name}, {room}, {returned_at_local}, {hall_name}."
+        third_late_sms_template:
+          type: string
+          description: "Placeholders: {resident_name}, {room}, {late_count}, {academic_year}, {hall_name}."
+        permission_approved_sms_template:
+          type: string
+          description: "Placeholders: {resident_name}, {room}, {permission_type}, {leave_local}, {return_local}, {hall_name}."
+        guest_digest_sms_template:
+          type: string
+          description: "Placeholders: {hall_name}, {hall_date}, {count}, {lines}."
+        academic_year_start:
+          type: string
+          description: Month and day the academic year opens, hall local. Default 1 July.
+          pattern: "^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        office_sms_phones:
+          type: array
+          maxItems: 8
+          items:
+            type: string
+            pattern: "^\\+[1-9][0-9]{7,14}$"
+          description: E.164 numbers for the guest digest. Empty means the digest sends nothing.
+        guest_digest_hour:
+          type: integer
+          minimum: 0
+          maximum: 23
+          description: Hall-local hour a later job should call the digest. The route itself does not check it. Default 20.
 
     HallNotificationsUpdate:
       type: object
@@ -6924,29 +7656,77 @@ components:
         return_sms_template:
           type: string
           minLength: 1
+        third_late_sms_template:
+          type: string
+          minLength: 1
+        permission_approved_sms_template:
+          type: string
+          minLength: 1
+        guest_digest_sms_template:
+          type: string
+          minLength: 1
+        academic_year_start:
+          type: string
+          pattern: "^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        office_sms_phones:
+          type: array
+          maxItems: 8
+          items:
+            type: string
+        guest_digest_hour:
+          type: integer
+          minimum: 0
+          maximum: 23
+
+    GuestDigestResult:
+      type: object
+      additionalProperties: false
+      required: [hall_date, stay_count, message_count, truncated]
+      properties:
+        hall_date:
+          type: string
+          format: date
+          description: Hall calendar date the digest covers.
+        stay_count:
+          type: integer
+          minimum: 1
+        message_count:
+          type: integer
+          minimum: 1
+          description: One recorded SMS per office phone.
+        truncated:
+          type: boolean
+          description: True when the body dropped lines and ends with +N more in app.
 
     SmsMessage:
       type: object
       additionalProperties: false
       description: |
         Provost SMS log row. Transport vendor is not part of the public contract.
+        A guest digest has no outing and no resident.
       required: [id, outing_id, resident_id, notice_type, recipient_phone, body, status, created_at]
       properties:
         id:
           type: string
           format: uuid
         outing_id:
-          type: string
-          format: uuid
+          oneOf:
+            - type: string
+              format: uuid
+            - type: "null"
         resident_id:
-          type: string
-          format: uuid
+          oneOf:
+            - type: string
+              format: uuid
+            - type: "null"
         resident_name:
-          type: string
+          oneOf:
+            - type: string
+            - type: "null"
         notice_type:
           type: string
-          enum: [late_notice, return_notice]
-          description: Late notice, or return notice.
+          enum: [late_notice, return_notice, third_late, permission_approved, guest_digest]
+          description: Late notice, return notice, third late in the academic year, approved permission, or guest digest.
         recipient_phone:
           type: string
           description: Guardian phone copied at send time. Country code required.

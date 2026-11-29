@@ -27,9 +27,17 @@ class Settings(BaseSettings):
     turso_timeout_seconds: float = 5
     sqlite_busy_timeout_ms: int = 5000
     sms_driver: str = "mock"
+    # Optional bearer for POST /api/v1/admin/sms/guest-digest. Empty means provost only.
+    sms_digest_token: str = ""
     push_driver: str = "mock"
     expo_access_token: str = ""
     app_secret_key: str = ""
+    # Optional. Empty keeps Sentry off (laptop checks and CI). Hosted soft launch sets this.
+    sentry_dsn: str = ""
+    # Optional. Fly image tag or git SHA when set; otherwise Sentry omits release.
+    sentry_release: str = ""
+    # Fraction of requests traced when a DSN is set. Soft launch starts low.
+    sentry_traces_sample_rate: float = 0.1
     # Set only by e2e/scripts/serve-api.sh. Production refuses to start with it.
     e2e_scratch: bool = False
     # Local `python -m app.dev_seed` only.

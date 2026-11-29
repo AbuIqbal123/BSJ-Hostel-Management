@@ -1,0 +1,6 @@
+$kind: http-request
+method: GET
+url: '{{baseUrl}}/api/v1/admin/residents/{{residentId}}/identity-document/file'
+order: 4700
+description: |-
+  Caller: warden or provost. The stored file, with the same download headers as the resident's own download. Gate staff are refused.

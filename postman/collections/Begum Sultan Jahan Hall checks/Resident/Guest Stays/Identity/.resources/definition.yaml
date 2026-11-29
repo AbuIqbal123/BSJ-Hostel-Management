@@ -1,0 +1,5 @@
+$kind: collection
+name: Identity
+order: 1500
+description: |-
+  The host stores and reads the guest identity document.

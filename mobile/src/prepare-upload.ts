@@ -1,16 +1,15 @@
 import { File, Paths } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 
+import { pdfDecision, uploadName } from "@/payment-file";
 import {
   PHOTO_TOO_LARGE,
   PHOTO_UNREADABLE,
   UNSUPPORTED_FILE,
   contentType,
   evidenceKind,
-  pdfDecision,
-  uploadName,
   type EvidenceKind,
-} from "@/payment-file";
+} from "@/upload-file";
 
 export const MAX_EDGE = 2000;
 export const QUALITY_START = 0.8;

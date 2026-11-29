@@ -6,12 +6,14 @@
     "destinations",
     "guardian_messages",
     "guest_stay_decisions",
+    "guest_stay_identity_documents",
     "guest_stay_payment_evidence",
     "guest_stays",
     "hall_settings",
     "outings",
     "permissions",
     "push_tokens",
+    "resident_identity_documents",
     "resident_notifications",
     "residents",
     "rooms",
@@ -51,7 +53,11 @@
       "id",
       "outing_id",
       "resident_id",
+      "permission_id",
+      "year_key",
+      "digest_hall_date",
       "notice_type",
+      "dedupe_key",
       "recipient_phone",
       "body",
       "driver",
@@ -68,6 +74,11 @@
       "decision",
       "note",
       "decided_at"
+    ],
+    "guest_stay_identity_documents": [
+      "guest_stay_id",
+      "content",
+      "size_bytes"
     ],
     "guest_stay_payment_evidence": [
       "guest_stay_id",
@@ -100,7 +111,13 @@
       "payment_evidence_original_name",
       "payment_evidence_content_type",
       "payment_evidence_uploaded_at",
-      "payment_evidence_uploaded_by"
+      "payment_evidence_uploaded_by",
+      "guest_identity_kind",
+      "guest_identity_note",
+      "guest_identity_original_name",
+      "guest_identity_content_type",
+      "guest_identity_uploaded_at",
+      "guest_identity_uploaded_by"
     ],
     "hall_settings": [
       "id",
@@ -120,7 +137,13 @@
       "scan_duplicate_window_seconds",
       "late_sms_template",
       "return_sms_template",
-      "updated_at"
+      "updated_at",
+      "academic_year_start",
+      "third_late_sms_template",
+      "permission_approved_sms_template",
+      "guest_digest_sms_template",
+      "office_sms_phones",
+      "guest_digest_hour"
     ],
     "outings": [
       "id",
@@ -166,6 +189,11 @@
       "created_at",
       "updated_at"
     ],
+    "resident_identity_documents": [
+      "resident_user_id",
+      "content",
+      "size_bytes"
+    ],
     "resident_notifications": [
       "id",
       "resident_id",
@@ -187,7 +215,13 @@
       "presence",
       "created_at",
       "updated_at",
-      "phone"
+      "phone",
+      "identity_document_kind",
+      "identity_document_note",
+      "identity_document_original_name",
+      "identity_document_content_type",
+      "identity_document_uploaded_at",
+      "identity_document_uploaded_by"
     ],
     "rooms": [
       "id",
@@ -237,7 +271,7 @@
     "blocks_code",
     "destinations_name",
     "destinations_one_active_other",
-    "guardian_messages_one_per_type",
+    "guardian_messages_dedupe",
     "guardian_messages_outing_id",
     "guest_stay_decisions_stay",
     "guest_stays_created_at",
@@ -279,7 +313,13 @@
       "scan_duplicate_window_seconds": 45,
       "late_sms_template": "{resident_name} ({room}) was expected to return to {hall_name} by {expected_return_local} and has not yet returned. Please contact the Hall Office if you need to speak to the duty warden.",
       "return_sms_template": "{resident_name} ({room}) has returned to {hall_name} at {returned_at_local}. Thank you.",
-      "updated_at": "2026-09-30T00:00:00Z"
+      "updated_at": "2026-09-30T00:00:00Z",
+      "academic_year_start": "07-01",
+      "third_late_sms_template": "{resident_name} ({room}) has been late returning to {hall_name} {late_count} times since {academic_year}. Please contact the Hall Office.",
+      "permission_approved_sms_template": "{resident_name} ({room}) has an approved {permission_type} from {hall_name}. Leave {leave_local}. Return {return_local}.",
+      "guest_digest_sms_template": "{hall_name} guest approvals {hall_date} ({count}): {lines}",
+      "office_sms_phones": "",
+      "guest_digest_hour": 20
     }
   ],
   "blocks": [
@@ -1887,11 +1927,13 @@
     "audit_log": 0,
     "guardian_messages": 0,
     "guest_stay_decisions": 0,
+    "guest_stay_identity_documents": 0,
     "guest_stay_payment_evidence": 0,
     "guest_stays": 0,
     "outings": 0,
     "permissions": 0,
     "push_tokens": 0,
+    "resident_identity_documents": 0,
     "resident_notifications": 0,
     "residents": 0,
     "sessions": 0,

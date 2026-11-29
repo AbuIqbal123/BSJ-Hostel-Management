@@ -179,6 +179,7 @@ def load_summary(connection: sqlite3.Connection) -> RegisterSummary:
             JOIN residents ON residents.user_id = guest_stays.host_resident_id
             JOIN rooms ON rooms.id = residents.room_id
             WHERE guest_stays.status = 'pending'
+              AND guest_stays.guest_identity_uploaded_at IS NOT NULL
               AND rooms.block_id = ?
             """,
             (block["block_id"],),
@@ -531,6 +532,7 @@ FROM (
            ELSE decided_at END,
          CASE status WHEN 'cancelled' THEN host_resident_id ELSE decided_by END
   FROM guest_stays
+  WHERE guest_identity_uploaded_at IS NOT NULL
   UNION ALL
   SELECT 'resident_late:' || id, 'resident_late', id, resident_id, grace_ends_at,
          status = 'outside',

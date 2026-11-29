@@ -22,6 +22,7 @@ from app.residents.permissions.records import (
 from app.residents.notifications.records import record_decision
 from app.shared import clock, push
 from app.shared.auth.routes import ConnectionDep
+from app.shared.sms import send_permission_approved_notice
 from app.shared.errors import ApiError
 from app.staff.office.routes import OfficeDep
 from app.staff.register.routes import RegisterDep
@@ -175,6 +176,13 @@ def decide_permission(
         permission_id,
         f"{account.full_name} {verb} a {label} permission for {row['short_place']}.",
     )
+    if body.decision == "approved":
+        send_permission_approved_notice(
+            connection,
+            permission_id=permission_id,
+            now_text=now_text,
+            actor_user_id=account.id,
+        )
     review = load_review(connection, permission_id)
     assert review is not None
     return review

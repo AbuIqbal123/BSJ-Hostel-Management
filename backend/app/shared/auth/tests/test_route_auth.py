@@ -60,7 +60,7 @@ def test_every_route_has_an_auth_dependency_or_is_public() -> None:
         if (method, path) in PUBLIC:
             seen_public.add((method, path))
             continue
-        if "current_user" not in names:
+        if "current_user" not in names and "digest_caller" not in names:
             open_routes.append(f"{method} {path}")
     assert open_routes == []
     assert seen_public == PUBLIC

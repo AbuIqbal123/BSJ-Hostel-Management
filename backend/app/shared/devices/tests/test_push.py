@@ -110,7 +110,7 @@ def test_push_tokens_and_messages(database_path: Path, monkeypatch: pytest.Monke
         stay = list(push.SENT)
         push.SENT.clear()
 
-        # She asks for a permission: wardens and the provost hear of it.
+        # She asks for a permission: only warden phones are pinged.
         asked = client.post(
             "/api/v1/me/permissions",
             headers=auth(aisha),
@@ -126,6 +126,9 @@ def test_push_tokens_and_messages(database_path: Path, monkeypatch: pytest.Monke
         permission_id = asked.json()["id"]
         requested = list(push.SENT)
         push.SENT.clear()
+        queue = client.get("/api/v1/permissions", headers=auth(provost))
+        assert queue.status_code == 200
+        assert permission_id in {item["id"] for item in queue.json()["items"]}
 
         # Gate records her return: the late row shows it.
         returned = client.post(
@@ -161,11 +164,13 @@ def test_push_tokens_and_messages(database_path: Path, monkeypatch: pytest.Monke
         assert client.request(
             "DELETE", url, headers=auth(aisha), json={"token": TOKEN["aisha"]}
         ).status_code == 204
-        client.post(
+        approved = client.post(
             f"/api/v1/permissions/{permission_id}/decision",
             headers=auth(provost),
             json={"decision": "approved"},
         )
+        assert approved.status_code == 200
+        assert approved.json()["status"] == "approved"
         assert push.SENT == []
 
     notification_id = late_row["id"]
@@ -203,13 +208,10 @@ def test_push_tokens_and_messages(database_path: Path, monkeypatch: pytest.Monke
             },
         ]
     ]
-    assert sorted(brief(requested), key=str) == sorted(
-        [
-            [TOKEN["warden"], "New request", 4, asked_data],
-            [TOKEN["provost"], "New request", 4, asked_data],
-        ],
-        key=str,
-    )
+    assert brief(requested) == [
+        [TOKEN["warden"], "New request", 4, asked_data],
+    ]
+    assert TOKEN["provost"] not in {message["to"] for message in requested}
     expected = {"late": brief(late), "stay": brief(stay), "requested": brief(requested)}
     text = json.dumps(expected, indent=2, sort_keys=True) + "\n"
     # Her inbox row ids and the permission id are new each run.

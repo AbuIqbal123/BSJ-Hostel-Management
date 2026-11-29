@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
-import * as DocumentPicker from "expo-document-picker";
-import * as ImagePicker from "expo-image-picker";
 import { Image, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -22,7 +20,6 @@ import {
   CLOSED_STAY,
   NOTE_REQUIRED,
   PAYMENT_LOCKED,
-  UNSUPPORTED_FILE,
   evidenceKind,
   lockCopy,
   paymentLabel,
@@ -32,6 +29,7 @@ import {
   type PaymentCard,
   type PaymentStay,
 } from "@/payment-file";
+import { pickCameraPhoto, pickLibraryPhoto, pickPdf } from "@/pick-upload";
 import { prepareUpload, type PreparedReceipt, type SourceFile } from "@/prepare-upload";
 import { useSession, type StaffReply } from "@/session";
 import { formatHallDate } from "@/format-when";
@@ -229,69 +227,26 @@ function PaymentDetail({ id }: { id: string }) {
     setDraft(prepared.file);
   };
 
-  const takePhoto = async () => {
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) {
-      setError("Allow the camera in Settings to photograph a receipt");
+  const takePicked = async (picked: Awaited<ReturnType<typeof pickCameraPhoto>>) => {
+    if (picked.status === "refused") {
+      setError(picked.message);
       return;
     }
-    const result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], exif: false });
-    const asset = result.canceled ? null : result.assets[0];
-    if (!asset || (asset.type && asset.type !== "image")) {
-      if (asset) {
-        setError(UNSUPPORTED_FILE);
-      }
-      return;
+    if (picked.status === "picked") {
+      await accept(picked.source);
     }
-    await accept({
-      uri: asset.uri,
-      name: asset.fileName ?? "photo.jpg",
-      mime: asset.mimeType ?? null,
-      width: asset.width,
-      height: asset.height,
-    });
   };
 
-  const choosePhoto = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      setError("Allow photos in Settings to choose a receipt");
-      return;
-    }
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], exif: false });
-    const asset = result.canceled ? null : result.assets[0];
-    if (!asset || (asset.type && asset.type !== "image")) {
-      if (asset) {
-        setError(UNSUPPORTED_FILE);
-      }
-      return;
-    }
-    await accept({
-      uri: asset.uri,
-      name: asset.fileName ?? "photo.jpg",
-      mime: asset.mimeType ?? null,
-      width: asset.width,
-      height: asset.height,
-    });
+  const takePhoto = () => {
+    void pickCameraPhoto("Allow the camera in Settings to photograph a receipt").then(takePicked);
   };
 
-  const choosePdf = async () => {
-    const result = await DocumentPicker.getDocumentAsync({
-      type: "application/pdf",
-      copyToCacheDirectory: true,
-      multiple: false,
-    });
-    const asset = result.canceled ? null : result.assets[0];
-    if (!asset) {
-      return;
-    }
-    await accept({
-      uri: asset.uri,
-      name: asset.name,
-      mime: asset.mimeType ?? "application/pdf",
-      width: null,
-      height: null,
-    });
+  const choosePhoto = () => {
+    void pickLibraryPhoto("Allow photos in Settings to choose a receipt").then(takePicked);
+  };
+
+  const choosePdf = () => {
+    void pickPdf().then(takePicked);
   };
 
   const savePayment = async (status: "paid" | "unpaid") => {

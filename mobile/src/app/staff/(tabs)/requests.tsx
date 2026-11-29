@@ -15,6 +15,8 @@ import { useButtonFeedback } from "@/button-feedback";
 import { pageQuery } from "@/list-page";
 import { formatHallDate, formatSpan, formatWhen, formatWhenParts } from "@/format-when";
 import { kindLabel } from "@/requests";
+import { identityKindLabel } from "@/identity-document";
+import { shareLocalFile } from "@/share-file";
 import { useSession, type PermissionKind } from "@/session";
 import { useDebouncedValue } from "@/use-debounced-value";
 import { useFilteredPagedList } from "@/use-filtered-paged-list";
@@ -150,7 +152,7 @@ function permissionFacts(row: PermissionReview): Fact[] {
 export default function RequestsScreen() {
   const colors = useHallColors();
   const insets = useSafeAreaInsets();
-  const { user, staffRequest } = useSession();
+  const { user, staffRequest, staffPreview } = useSession();
   const canDecide = user !== null && decidesRequests(user.role);
   const params = useLocalSearchParams<{ tab?: string; open?: string; tap?: string }>();
   const [tab, setTab] = useState<Tab>("permissions");
@@ -162,6 +164,7 @@ export default function RequestsScreen() {
   const [, setCounts] = useState<Counts | null>(null);
   const [open, setOpen] = useState<Item | null>(null);
   const [guestFacts, setGuestFacts] = useState<Fact[] | null>(null);
+  const [identityFact, setIdentityFact] = useState<string | null>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const decideCue = useButtonFeedback();
   const [decidedNote, setDecidedNote] = useState<string | null>(null);
@@ -227,16 +230,31 @@ export default function RequestsScreen() {
       setOpen(item);
       setSheetError(null);
       setGuestFacts(null);
+      setIdentityFact(null);
       if (item.tab !== "guests") {
         return;
       }
       const epoch = ++guestDetailEpoch.current;
-      void staffRequest(`/guest-stays/${encodeURIComponent(item.row.id)}`).then((reply) => {
+      const stayId = item.row.id;
+      void staffRequest(`/guest-stays/${encodeURIComponent(stayId)}`).then((reply) => {
         if (epoch !== guestDetailEpoch.current) {
           return;
         }
         const detail = reply.ok ? readGuestDetail(reply.data) : null;
         setGuestFacts(guestSheetFacts(item.row, detail));
+      });
+      void staffRequest(`/guest-stays/${encodeURIComponent(stayId)}/identity-document`).then((reply) => {
+        if (epoch !== guestDetailEpoch.current) {
+          return;
+        }
+        if (!reply.ok) {
+          setIdentityFact(reply.code === "not_found" ? "Not stored" : null);
+          return;
+        }
+        const record = reply.data && typeof reply.data === "object" ? (reply.data as Record<string, unknown>) : {};
+        const kind = typeof record.kind === "string" ? identityKindLabel(record.kind) : "Identity";
+        const note = typeof record.note === "string" && record.note.length > 0 ? ` · ${record.note}` : "";
+        setIdentityFact(`${kind}${note}`);
       });
     },
     [staffRequest],
@@ -407,7 +425,14 @@ export default function RequestsScreen() {
               ? `${open.row.room} · ${kindLabel(open.row.kind)}`
               : `Guest stay · ${open.row.hostRoom}`
           }
-          facts={open.tab === "permissions" ? permissionFacts(open.row) : (guestFacts ?? [])}
+          facts={
+            open.tab === "permissions"
+              ? permissionFacts(open.row)
+              : [
+                  ...(guestFacts ?? []),
+                  ...(identityFact ? [{ label: "Identity", value: identityFact }] : []),
+                ]
+          }
           error={sheetError}
           busy={decideCue.busy}
           succeeded={decideCue.succeeded}
@@ -415,15 +440,41 @@ export default function RequestsScreen() {
           onClose={() => setOpen(null)}
           extra={
             open.tab === "guests" ? (
-              <HallButton
-                kind="text"
-                label="Payment"
-                onPress={() => {
-                  const stayId = open.row.id;
-                  setOpen(null);
-                  router.push({ pathname: "/staff/payments", params: { id: stayId } });
-                }}
-              />
+              <>
+                <HallButton
+                  kind="text"
+                  label="Identity document"
+                  onPress={() => {
+                    const stayId = open.row.id;
+                    void (async () => {
+                      const shot = await staffPreview(
+                        `/guest-stays/${encodeURIComponent(stayId)}/identity-document/file`,
+                      );
+                      if (!shot.ok) {
+                        setSheetError(shot.message);
+                        return;
+                      }
+                      const shared = await shareLocalFile(shot.uri, {
+                        mimeType: shot.contentType,
+                        uti: shot.contentType.includes("pdf") ? "com.adobe.pdf" : "public.jpeg",
+                        dialogTitle: "Guest identity document",
+                      });
+                      if (shared === "failed") {
+                        setSheetError("The identity document could not be opened");
+                      }
+                    })();
+                  }}
+                />
+                <HallButton
+                  kind="text"
+                  label="Payment"
+                  onPress={() => {
+                    const stayId = open.row.id;
+                    setOpen(null);
+                    router.push({ pathname: "/staff/payments", params: { id: stayId } });
+                  }}
+                />
+              </>
             ) : null
           }
         />

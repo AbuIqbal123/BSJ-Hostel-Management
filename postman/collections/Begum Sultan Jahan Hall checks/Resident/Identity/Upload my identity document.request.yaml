@@ -1,0 +1,18 @@
+$kind: http-request
+method: POST
+url: '{{baseUrl}}/api/v1/me/identity-document'
+order: 1000
+description: |-
+  Caller: resident. Multipart field name is document. Form fields are kind (aadhaar, student_id, or passport) and an optional note of at most 200 characters. JPEG, PNG, or PDF, at most 2 MiB. The first store is 201. A replacement is 200. The body is metadata, not the file.
+body:
+  type: formdata
+  content:
+    - key: document
+      type: file
+      src: ''
+    - key: kind
+      type: text
+      value: aadhaar
+    - key: note
+      type: text
+      value: Front

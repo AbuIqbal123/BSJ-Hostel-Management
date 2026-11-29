@@ -1,0 +1,5 @@
+$kind: collection
+name: Identity
+order: 1800
+description: |-
+  The resident's identity document. Upload and metadata stay open before any other resident route.

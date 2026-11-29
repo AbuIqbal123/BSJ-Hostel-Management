@@ -98,15 +98,15 @@ def issue_people(path: Path) -> None:
         connection.execute(
             """
             INSERT INTO guardian_messages (
-              id, outing_id, resident_id, notice_type, recipient_phone, body,
+              id, outing_id, resident_id, notice_type, dedupe_key, recipient_phone, body,
               driver, status, provider_reference, error, created_at
             ) VALUES
-              (?, ?, ?, 'late_notice', '+919876543210', 'Late body.', 'mock', 'sent',
+              (?, ?, ?, 'late_notice', 'late:' || ?, '+919876543210', 'Late body.', 'mock', 'sent',
                'mock-late', NULL, '2026-09-30T12:31:00Z'),
-              (?, ?, ?, 'return_notice', '+919876543210', 'Return body.', 'mock', 'sent',
+              (?, ?, ?, 'return_notice', 'return:' || ?, '+919876543210', 'Return body.', 'mock', 'sent',
                'mock-return', NULL, '2026-09-30T12:46:00Z')
             """,
-            (LATE_SMS, OUTING_ID, RESIDENT_ID, RETURN_SMS, OUTING_ID, RESIDENT_ID),
+            (LATE_SMS, OUTING_ID, RESIDENT_ID, OUTING_ID, RETURN_SMS, OUTING_ID, RESIDENT_ID, OUTING_ID),
         )
         connection.commit()
     finally:

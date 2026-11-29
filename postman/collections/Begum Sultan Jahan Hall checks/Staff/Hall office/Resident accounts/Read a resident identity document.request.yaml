@@ -1,0 +1,6 @@
+$kind: http-request
+method: GET
+url: '{{baseUrl}}/api/v1/admin/residents/{{residentId}}/identity-document'
+order: 4600
+description: |-
+  Caller: warden or provost. Metadata only. 404 when that resident has no file.

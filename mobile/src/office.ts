@@ -31,6 +31,12 @@ export const RESET_CONFIRM = {
   action: "Reset",
 } as const;
 
+export const OFFBOARD_CONFIRM = {
+  title: "Offboard resident",
+  message: "Her room is freed and she cannot sign in. History stays.",
+  action: "Offboard",
+} as const;
+
 export const REGISTER_CSV_HEADER =
   "record_type,full_name,enrolment_number,room_label,block_code,course,presence,state,place,exited_at,expected_return_at,grace_ends_at,returned_at,outing_type,guardian_name,guardian_phone,guest_name,relation,host_name,host_room_label,guest_start_date,guest_end_date,payment_status,guest_bucket,arrived_at,departed_at";
 
@@ -534,9 +540,16 @@ export function passwordBody(value: string): Json | string {
   return { temporary_password: value };
 }
 
+export type SmsNotice =
+  | "late_notice"
+  | "return_notice"
+  | "third_late"
+  | "permission_approved"
+  | "guest_digest";
+
 export type SmsRow = {
   id: string;
-  notice: "late_notice" | "return_notice";
+  notice: SmsNotice;
   phone: string;
   body: string;
   status: "sent" | "failed";
@@ -544,19 +557,28 @@ export type SmsRow = {
   residentName: string | null;
 };
 
+const SMS_NOTICES = [
+  "late_notice",
+  "return_notice",
+  "third_late",
+  "permission_approved",
+  "guest_digest",
+] as const;
+
 export function readSms(value: unknown): SmsRow | null {
   const body = record(value);
   if (!body) {
     return null;
   }
   const id = str(body.id);
-  const notice = oneOf(body.notice_type, ["late_notice", "return_notice"] as const);
+  const notice = oneOf(body.notice_type, SMS_NOTICES);
   const phone = str(body.recipient_phone);
   const text = str(body.body);
   const status = oneOf(body.status, ["sent", "failed"] as const);
   const at = str(body.created_at);
-  const residentName = body.resident_name === undefined ? null : str(body.resident_name);
-  if (!id || !notice || !phone || text === null || !status || !at || residentName === null && body.resident_name !== undefined) {
+  const residentName = body.resident_name == null ? null : str(body.resident_name);
+  const named = body.resident_name == null || residentName !== null;
+  if (!id || !notice || !phone || text === null || !status || !at || !named) {
     return null;
   }
   return { id, notice, phone, body: text, status, at, residentName };
@@ -640,5 +662,17 @@ export function auditExportQuery(filters: {
 }
 
 export function noticeLabel(notice: SmsRow["notice"]): string {
-  return notice === "late_notice" ? "Late notice" : "Return notice";
+  if (notice === "late_notice") {
+    return "Late notice";
+  }
+  if (notice === "return_notice") {
+    return "Return notice";
+  }
+  if (notice === "third_late") {
+    return "Third late";
+  }
+  if (notice === "permission_approved") {
+    return "Permission approved";
+  }
+  return "Guest digest";
 }

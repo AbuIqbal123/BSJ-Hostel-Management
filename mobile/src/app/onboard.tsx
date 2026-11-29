@@ -7,6 +7,7 @@ import {
   Animated,
   BackHandler,
   Easing,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,15 +30,25 @@ import {
   onboardPersonError as personError,
   onboardPhoneError as phoneError,
 } from "@/onboard-form";
+import {
+  IDENTITY_KINDS,
+  identityKindLabel,
+  uploadOwnIdentityDocument,
+  type IdentityKind,
+} from "@/identity-document";
 import { passwordRulesMet } from "@/password-rules";
-import { signupRecovery } from "@/onboard-room";
+import { identityStepError, signupRecovery } from "@/onboard-room";
+import { pickCameraPhoto, pickLibraryPhoto, pickPdf } from "@/pick-upload";
+import { prepareUpload } from "@/prepare-upload";
 import { isRecord } from "@/json";
+import { ignore } from "@/safe";
 import { errorMessage, hallFetch, useSession } from "@/session";
 import { useHallColors } from "@/theme/colors";
 import { text } from "@/theme/text";
 
 const STEP_MS = 220;
 const PAUSE_MS = 600;
+const STEPS = [0, 1, 2, 3];
 
 type RoomOption = {
   id: string;
@@ -137,12 +148,22 @@ function dialCode(ink: string) {
   );
 }
 
+type HeldIdentity = {
+  uri: string;
+  name: string;
+  type: string;
+  preview: boolean;
+};
+
 type SignupDraft = {
   step: number;
   fullName: string;
   enrolment: string;
   password: string;
   phone: string;
+  identityKind: IdentityKind | null;
+  identityNote: string;
+  identityFile: HeldIdentity | null;
   guardianName: string;
   guardianPhone: string;
   course: string | null;
@@ -159,6 +180,9 @@ function emptySignupDraft(): SignupDraft {
     enrolment: "",
     password: "",
     phone: "",
+    identityKind: null,
+    identityNote: "",
+    identityFile: null,
     guardianName: "",
     guardianPhone: "",
     course: null,
@@ -167,6 +191,30 @@ function emptySignupDraft(): SignupDraft {
     blockTouched: false,
     accountCreated: false,
   };
+}
+
+/** A token for the upload, without storing a session that would leave this screen. */
+async function accessToken(
+  username: string,
+  password: string,
+): Promise<{ token: string } | { message: string }> {
+  try {
+    const response = await hallFetch("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: username.trim(), password }),
+    });
+    if (!response.ok) {
+      return { message: await errorMessage(response) };
+    }
+    const body = (await response.json()) as { access_token?: unknown };
+    if (typeof body.access_token !== "string" || body.access_token.length === 0) {
+      return { message: HALL_UNREACHABLE };
+    }
+    return { token: body.access_token };
+  } catch {
+    return { message: HALL_UNREACHABLE };
+  }
 }
 
 let signupDraft = emptySignupDraft();
@@ -187,6 +235,10 @@ export default function OnboardScreen() {
   const [password, setPassword] = useState(signupDraft.password);
   const passwordRef = useRef(signupDraft.password);
   const [phone, setPhone] = useState(signupDraft.phone);
+  const [identityKind, setIdentityKind] = useState<IdentityKind | null>(signupDraft.identityKind);
+  const [identityNote, setIdentityNote] = useState(signupDraft.identityNote);
+  const [identityFile, setIdentityFile] = useState<HeldIdentity | null>(signupDraft.identityFile);
+  const [identityIssue, setIdentityIssue] = useState<string | null>(null);
   const [guardianName, setGuardianName] = useState(signupDraft.guardianName);
   const [guardianPhone, setGuardianPhone] = useState(signupDraft.guardianPhone);
   const [course, setCourse] = useState<string | null>(signupDraft.course);
@@ -228,6 +280,10 @@ export default function OnboardScreen() {
     () => COURSES.map((label) => ({ id: label, label })),
     [],
   );
+  const identityItems = useMemo(
+    () => IDENTITY_KINDS.map((item) => ({ id: item.id, label: item.label })),
+    [],
+  );
 
   stepRef.current = step;
 
@@ -241,6 +297,9 @@ export default function OnboardScreen() {
       enrolment,
       password,
       phone,
+      identityKind,
+      identityNote,
+      identityFile,
       guardianName,
       guardianPhone,
       course,
@@ -256,6 +315,9 @@ export default function OnboardScreen() {
     fullName,
     guardianName,
     guardianPhone,
+    identityFile,
+    identityKind,
+    identityNote,
     password,
     phone,
     roomId,
@@ -390,6 +452,43 @@ export default function OnboardScreen() {
     setError(null);
   }, []);
 
+  const chooseKind = useCallback((id: string) => {
+    if (id !== "aadhaar" && id !== "student_id" && id !== "passport") {
+      return;
+    }
+    setIdentityKind(id);
+    setIdentityIssue(null);
+    setError(null);
+  }, []);
+
+  const acceptIdentity = useCallback(async (source: Parameters<typeof prepareUpload>[0]) => {
+    setBusy(true);
+    const prepared = await prepareUpload(source);
+    setBusy(false);
+    if (!prepared.ok) {
+      setError(prepared.message);
+      return;
+    }
+    setIdentityFile({
+      uri: prepared.file.uri,
+      name: prepared.file.name,
+      type: prepared.file.type,
+      preview: prepared.file.preview,
+    });
+    setIdentityIssue(null);
+    setError(null);
+  }, []);
+
+  const takeIdentity = useCallback(async (picked: Awaited<ReturnType<typeof pickCameraPhoto>>) => {
+    if (picked.status === "refused") {
+      setError(picked.message);
+      return;
+    }
+    if (picked.status === "picked") {
+      await acceptIdentity(picked.source);
+    }
+  }, [acceptIdentity]);
+
   const onPhone = useCallback(
     (value: string) => {
       const next = digits(value);
@@ -469,9 +568,15 @@ export default function OnboardScreen() {
       showStep(0);
       return;
     }
+    const identityProblem = identityStepError(identityKind, identityFile !== null, identityNote);
+    if (identityProblem) {
+      setIdentityIssue(identityProblem);
+      showStep(1);
+      return;
+    }
     if (contactInvalid()) {
       revealContact();
-      showStep(1);
+      showStep(2);
       return;
     }
     if (!selectedBlock || !selectedRoom || !isCourse(course)) {
@@ -503,7 +608,7 @@ export default function OnboardScreen() {
           }
           if (recovery?.refetchRooms) {
             setRoomFull(message);
-            showStep(2);
+            showStep(3);
             await loadOptions();
             return;
           }
@@ -513,7 +618,31 @@ export default function OnboardScreen() {
         accountCreated.current = true;
         signupDraft = { ...signupDraft, accountCreated: true };
       }
+      if (!identityKind || !identityFile) {
+        setIdentityIssue(identityStepError(identityKind, identityFile !== null, identityNote));
+        showStep(1);
+        return;
+      }
+      const signed = await accessToken(enrolment, password);
+      if (!("token" in signed)) {
+        setError(signed.message);
+        return;
+      }
+      const uploaded = await uploadOwnIdentityDocument(
+        signed.token,
+        identityFile,
+        identityKind,
+        identityNote,
+      );
+      if (uploaded) {
+        setError(uploaded);
+        return;
+      }
       const signInError = await signIn(enrolment, password);
+      void hallFetch("/api/v1/auth/logout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${signed.token}` },
+      }).then(ignore, ignore);
       if (signInError) {
         setError(signInError);
         return;
@@ -534,6 +663,9 @@ export default function OnboardScreen() {
     fullName,
     guardianName,
     guardianPhone,
+    identityFile,
+    identityKind,
+    identityNote,
     enrolmentField,
     loadOptions,
     onboard,
@@ -571,17 +703,29 @@ export default function OnboardScreen() {
       return;
     }
     if (step === 1) {
+      const problem = identityStepError(identityKind, identityFile !== null, identityNote);
+      setIdentityIssue(problem);
+      if (problem) {
+        return;
+      }
+      showStep(2);
+      return;
+    }
+    if (step === 2) {
       revealContact();
       if (contactInvalid()) {
         return;
       }
-      showStep(2);
+      showStep(3);
     }
   }, [
     checkEnrolment,
     contactInvalid,
     enrolment,
     enrolmentField,
+    identityFile,
+    identityKind,
+    identityNote,
     personInvalid,
     revealContact,
     revealPerson,
@@ -657,7 +801,7 @@ export default function OnboardScreen() {
   const blockNote = choiceAttempt && block === null ? "Choose a block" : null;
   const roomNote = roomFull ?? (choiceAttempt && room === null ? "Choose a room" : null);
   const courseNote = choiceAttempt && !isCourse(course) ? "Choose a course" : null;
-  const action = step < 2 ? "Continue" : "Sign up";
+  const action = step < 3 ? "Continue" : "Sign up";
 
   const person = (
     <View style={styles.fields}>
@@ -723,6 +867,63 @@ export default function OnboardScreen() {
           <Text accessibilityLiveRegion="polite" style={[text.error, { color: colors.danger }]}>{passwordNote}</Text>
         ) : null}
       </View>
+    </View>
+  );
+
+  const identity = (
+    <View style={styles.fields}>
+      <ChoiceField
+        label="Document"
+        placeholder="Aadhaar, student ID, or passport"
+        valueLabel={identityKind ? identityKindLabel(identityKind) : null}
+        items={identityItems}
+        selectedId={identityKind}
+        onPick={chooseKind}
+        colors={colors}
+        note={identityIssue}
+      />
+      <HallButton
+        kind="text"
+        label="Take a photo"
+        disabled={busy}
+        onPress={() => {
+          void pickCameraPhoto("Allow the camera in Settings to photograph your ID").then(takeIdentity);
+        }}
+      />
+      <HallButton
+        kind="text"
+        label="Choose a photo"
+        disabled={busy}
+        onPress={() => {
+          void pickLibraryPhoto("Allow photos in Settings to choose your ID").then(takeIdentity);
+        }}
+      />
+      <HallButton
+        kind="text"
+        label="Choose a PDF"
+        disabled={busy}
+        onPress={() => {
+          void pickPdf().then(takeIdentity);
+        }}
+      />
+      {identityFile?.preview ? (
+        <Image source={{ uri: identityFile.uri }} style={styles.preview} accessibilityIgnoresInvertColors />
+      ) : null}
+      {identityFile ? (
+        <Text style={[text.field, { color: colors.inkSoft }]}>{identityFile.name}</Text>
+      ) : null}
+      <TextField
+        label="Note"
+        value={identityNote}
+        onChangeText={(value) => {
+          setIdentityNote(value);
+          setIdentityIssue(null);
+          setError(null);
+        }}
+        autoComplete="off"
+        returnKeyType="go"
+        onSubmitEditing={advance}
+      />
     </View>
   );
 
@@ -815,7 +1016,7 @@ export default function OnboardScreen() {
       <Pressable style={styles.dismiss} onPress={dismissOpenChoice}>
       <View style={styles.progress}>
         <View style={styles.track}>
-          {[0, 1, 2].map((index) => (
+          {STEPS.map((index) => (
             <View
               key={index}
               style={[
@@ -826,13 +1027,13 @@ export default function OnboardScreen() {
           ))}
         </View>
         <View style={styles.hits}>
-          {[0, 1, 2].map((index) => (
+          {STEPS.map((index) => (
             <Pressable
               key={index}
               style={styles.hit}
               accessibilityRole="button"
               accessibilityLabel={
-                index === step ? `Step ${index + 1} of 3, current` : `Step ${index + 1} of 3`
+                index === step ? `Step ${index + 1} of 4, current` : `Step ${index + 1} of 4`
               }
               accessibilityState={{ selected: index === step }}
               onPress={() => {
@@ -850,12 +1051,13 @@ export default function OnboardScreen() {
             style={[
               styles.row,
               {
-                width: paneWidth > 0 ? paneWidth * 3 : undefined,
+                width: paneWidth > 0 ? paneWidth * STEPS.length : undefined,
                 transform: [{ translateX: offset }],
               },
             ]}
           >
             <View style={[styles.pane, paneWidth > 0 ? { width: paneWidth } : null]}>{person}</View>
+            <View style={[styles.pane, paneWidth > 0 ? { width: paneWidth } : null]}>{identity}</View>
             <View style={[styles.pane, paneWidth > 0 ? { width: paneWidth } : null]}>{contact}</View>
             <View style={[styles.pane, paneWidth > 0 ? { width: paneWidth } : null]}>{roomStep}</View>
           </Animated.View>
@@ -866,7 +1068,7 @@ export default function OnboardScreen() {
           label={action}
           disabled={busy}
           onPress={() => {
-            if (step < 2) {
+            if (step < 3) {
               advance();
               return;
             }
@@ -939,6 +1141,7 @@ const styles = StyleSheet.create({
     paddingLeft: 13,
   },
   flag: { fontSize: 17 },
+  preview: { width: 120, height: 160 },
 
   errorSlot: {
     position: "absolute",

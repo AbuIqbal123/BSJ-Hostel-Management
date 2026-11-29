@@ -23,6 +23,7 @@ import secrets
 import string
 from dataclasses import dataclass
 
+from app.residents.identity.documents import save_identity_document
 from app.shared import clock
 from app.shared.auth.accounts import insert_user, set_password
 from app.shared.config import get_settings, is_hosted
@@ -225,6 +226,17 @@ def seed(reset_passwords: bool = False) -> SeedResult:
                         created,
                         created,
                     ),
+                )
+                save_identity_document(
+                    connection,
+                    resident_user_id=account.id,
+                    content=b"\xff\xd8\xff\xd9",
+                    content_type="image/jpeg",
+                    original_name="student-id.jpg",
+                    kind="student_id",
+                    note=None,
+                    uploaded_by=account.id,
+                    now_text=created,
                 )
             else:
                 connection.execute(

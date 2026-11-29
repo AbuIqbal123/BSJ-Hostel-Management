@@ -1,0 +1,12 @@
+{
+  "kind": "aadhaar",
+  "note": "Front",
+  "original_name": "aadhaar.jpg",
+  "content_type": "image/jpeg",
+  "uploaded_at": "2026-09-30T12:00:00Z",
+  "required_message": "Upload an identity document before using the hall.",
+  "kind_message": "Choose Aadhaar, a student ID, or a passport.",
+  "note_message": "Keep the note to 200 characters.",
+  "unsupported_message": "Identity document must be a JPEG, PNG, or PDF.",
+  "missing_message": "No identity document is stored."
+}

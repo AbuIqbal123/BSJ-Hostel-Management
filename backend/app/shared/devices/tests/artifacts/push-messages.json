@@ -45,17 +45,6 @@
         "record_id": "<generated id>",
         "resident_id": "b22de000-0000-4000-8000-000000000002"
       }
-    ],
-    [
-      "ExponentPushToken[provost-phone]",
-      "New request",
-      4,
-      {
-        "kind": "permission_requested",
-        "notification_id": "permission_requested:<generated id>",
-        "record_id": "<generated id>",
-        "resident_id": "b22de000-0000-4000-8000-000000000002"
-      }
     ]
   ],
   "stay": [

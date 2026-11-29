@@ -9,7 +9,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
-import { Alert, InteractionManager, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Image, InteractionManager, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { goBackOr } from "@/back";
@@ -20,7 +20,10 @@ import { StatusPill } from "@/components/status-pill";
 import { TextField } from "@/components/text-field";
 import { useButtonFeedback } from "@/button-feedback";
 import { HALL_ZONE, formatChipDay, formatHallDate, hallNow } from "@/format-when";
-import { GUEST_RELATIONS as RELATIONS, OTHER_RELATION, guestRelationFields as relationFields } from "@/guest-form";
+import { GUEST_RELATIONS as RELATIONS, OTHER_RELATION, guestIdentityMissing, guestRelationFields as relationFields } from "@/guest-form";
+import { IDENTITY_KINDS, type IdentityKind } from "@/identity-document";
+import { pickCameraPhoto, pickLibraryPhoto, pickPdf } from "@/pick-upload";
+import { prepareUpload, type PreparedReceipt } from "@/prepare-upload";
 import { hallDay } from "@/outing-when";
 import { paymentLabel } from "@/payment-file";
 import { guestLine } from "@/requests";
@@ -168,7 +171,7 @@ function GuestForm({ existing }: { existing?: GuestStay }) {
   const colors = useHallColors();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
-  const { submitGuestStay, updateGuestStay, cancelGuestStay } = useSession();
+  const { submitGuestStay, updateGuestStay, cancelGuestStay, staffFile } = useSession();
   const back = useLeave();
   const seeded = existing ? relationFields(existing.relation) : null;
   const formOpacity = useSharedValue(1);
@@ -185,18 +188,41 @@ function GuestForm({ existing }: { existing?: GuestStay }) {
   const [end, setEnd] = useState<Date | null>(existing ? dateOnHall(existing.endDate) : null);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  const needsIdentity = !existing?.guestIdentityProvided;
+  const [identityKind, setIdentityKind] = useState<IdentityKind | null>(null);
+  const [identityNote, setIdentityNote] = useState("");
+  const [identityFile, setIdentityFile] = useState<PreparedReceipt | null>(null);
   const pending = useRef(false);
   const startDate = start ? hallDay(start) : "";
   const endDate = end ? hallDay(end) : "";
   const relation =
     relationId === OTHER_RELATION ? otherRelation.trim() : (relationId ?? "");
+  const identityGap = needsIdentity ? guestIdentityMissing(identityKind, identityFile !== null) : null;
   const ready =
     name.trim().length > 0 &&
     relation.length > 0 &&
     reason.trim().length > 0 &&
     startDate.length > 0 &&
     endDate.length > 0 &&
-    endDate >= startDate;
+    endDate >= startDate &&
+    identityGap === null;
+
+  const acceptIdentity = async (picked: Awaited<ReturnType<typeof pickCameraPhoto>>) => {
+    if (picked.status === "refused") {
+      setError(picked.message);
+      return;
+    }
+    if (picked.status !== "picked") {
+      return;
+    }
+    const prepared = await prepareUpload(picked.source);
+    if (!prepared.ok) {
+      setError(prepared.message);
+      return;
+    }
+    setIdentityFile(prepared.file);
+    setError(null);
+  };
 
   const submit = async () => {
     if (!ready || pending.current) {
@@ -211,12 +237,44 @@ function GuestForm({ existing }: { existing?: GuestStay }) {
       guest_end_date: endDate,
       reason: reason.trim(),
     };
-    const failure = existing ? await updateGuestStay(existing.id, body) : await submitGuestStay(body);
-    pending.current = false;
-    if (failure) {
-      setError(failure);
-      return;
+    let stayId = existing?.id ?? null;
+    if (existing) {
+      const failure = await updateGuestStay(existing.id, body);
+      if (failure) {
+        pending.current = false;
+        setError(failure);
+        return;
+      }
+    } else {
+      const created = await submitGuestStay(body);
+      if (created.error || !created.id) {
+        pending.current = false;
+        setError(created.error ?? "The hall could not be reached");
+        return;
+      }
+      stayId = created.id;
     }
+    if (needsIdentity && identityFile && identityKind && stayId) {
+      const extra: Record<string, string> = { kind: identityKind };
+      const trimmed = identityNote.trim();
+      if (trimmed.length > 0) {
+        extra.note = trimmed;
+      }
+      const uploaded = await staffFile(
+        `/me/guest-stays/${encodeURIComponent(stayId)}/identity-document`,
+        { uri: identityFile.uri, name: identityFile.name, type: identityFile.type },
+        { name: "document", extra },
+      );
+      if (!uploaded.ok) {
+        if (!existing) {
+          await cancelGuestStay(stayId);
+        }
+        pending.current = false;
+        setError(uploaded.message);
+        return;
+      }
+    }
+    pending.current = false;
     setSent(true);
   };
 
@@ -350,6 +408,62 @@ function GuestForm({ existing }: { existing?: GuestStay }) {
           <Text accessibilityLiveRegion="polite" style={[text.error, { color: colors.danger }]}>Leaves has to be on or after Arrives</Text>
         ) : null}
       </Pressable>
+      {needsIdentity ? (
+        <View style={styles.block}>
+          <ChoiceField
+            label="Identity document"
+            valueLabel={identityKind ? IDENTITY_KINDS.find((item) => item.id === identityKind)?.label ?? null : null}
+            items={IDENTITY_KINDS}
+            selectedId={identityKind}
+            onPick={(id) => {
+              if (id === "aadhaar" || id === "student_id" || id === "passport") {
+                setIdentityKind(id);
+              }
+              setError(null);
+            }}
+            colors={colors}
+            note={null}
+            placeholder="Aadhaar, student ID, or passport"
+          />
+          <TextField
+            label="Note"
+            value={identityNote}
+            onChangeText={(value) => {
+              setIdentityNote(value);
+              setError(null);
+            }}
+            autoComplete="off"
+            maxLength={200}
+          />
+          <HallButton
+            kind="text"
+            label="Take a photo"
+            onPress={() => {
+              void pickCameraPhoto("Allow the camera in Settings to photograph an ID").then(acceptIdentity);
+            }}
+          />
+          <HallButton
+            kind="text"
+            label="Choose a photo"
+            onPress={() => {
+              void pickLibraryPhoto("Allow photos in Settings to choose an ID").then(acceptIdentity);
+            }}
+          />
+          <HallButton
+            kind="text"
+            label="Choose a PDF"
+            onPress={() => {
+              void pickPdf().then(acceptIdentity);
+            }}
+          />
+          {identityFile?.preview ? (
+            <Image source={{ uri: identityFile.uri }} style={styles.preview} accessibilityIgnoresInvertColors />
+          ) : null}
+          {identityFile ? (
+            <Text style={[text.field, { color: colors.inkSoft }]}>{identityFile.name}</Text>
+          ) : null}
+        </View>
+      ) : null}
       <View style={styles.submit}>
         <HallButton
           label={existing ? "Save" : "Submit"}
@@ -705,6 +819,7 @@ const styles = StyleSheet.create({
     opacity: 0.02,
   },
   submit: { marginTop: 8 },
+  preview: { width: "100%", height: 180, borderRadius: 12 },
   sent: {
     position: "absolute",
     top: 0,

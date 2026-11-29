@@ -1,0 +1,18 @@
+$kind: http-request
+method: POST
+url: '{{baseUrl}}/api/v1/admin/residents/{{residentId}}/identity-document'
+order: 4500
+description: |-
+  Caller: warden or provost. Same multipart as the resident upload. Gate staff are refused. Use after creating a resident who has not uploaded her own file.
+body:
+  type: formdata
+  content:
+    - key: document
+      type: file
+      src: ''
+    - key: kind
+      type: text
+      value: student_id
+    - key: note
+      type: text
+      value: Office copy

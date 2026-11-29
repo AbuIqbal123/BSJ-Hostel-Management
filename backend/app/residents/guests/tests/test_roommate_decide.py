@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.residents.guests.tests.identity_http import attach_guest_identity
 from app.shared.testing_env import role_credential
 
 ARTIFACT = Path(__file__).resolve().parent / "artifacts" / "guest-stay-roommate-decide.json"
@@ -44,6 +45,7 @@ SUMMARY_KEYS = {
     "status",
     "payment_status",
     "bucket",
+    "guest_identity_provided",
 }
 
 
@@ -506,6 +508,8 @@ def test_roommate_lists_and_decides(database_path: Path, monkeypatch: pytest.Mon
         )
         assert applied.status_code == 201, applied.text
         new_id = applied.json()["id"]
+        attached = attach_guest_identity(client, host, new_id)
+        assert attached.status_code == 201, attached.text
         roommate_pushes = [
             message
             for message in push.SENT

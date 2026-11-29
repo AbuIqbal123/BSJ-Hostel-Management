@@ -117,8 +117,11 @@ def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse
 
 
 def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    from app.shared.observability import report_exception
+
     request_id = request_id_for(request)
     log.error("unhandled %s request_id=%s", type(exc).__name__, request_id)
+    report_exception(exc)
     return json_error(500, "internal_error", INTERNAL, request_id=request_id)
 
 

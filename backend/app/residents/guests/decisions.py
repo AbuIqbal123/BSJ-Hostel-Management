@@ -70,6 +70,7 @@ def awaiting_roommate_sql() -> str:
         AND actor_user_id = ?
         AND role = 'roommate'
     )
+    AND guest_stays.guest_identity_uploaded_at IS NOT NULL
     """
 
 

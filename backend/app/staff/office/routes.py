@@ -15,8 +15,11 @@ from app.shared.auth.roles import REGISTER, SETTINGS, require_roles
 from app.shared.auth.routes import Account, ConnectionDep
 from app.shared.errors import ApiError
 from app.staff.office.records import (
+    DIGEST_PLACEHOLDERS,
     LATE_PLACEHOLDERS,
+    PERMISSION_SMS_PLACEHOLDERS,
     RETURN_PLACEHOLDERS,
+    THIRD_LATE_PLACEHOLDERS,
     HallNotifications,
     HallNotificationsUpdate,
     HallSettings,
@@ -24,6 +27,8 @@ from app.staff.office.records import (
     apply_patch,
     load_notifications,
     load_settings,
+    month_day_exists,
+    normalize_office_phones,
     template_keeps_placeholders,
 )
 
@@ -64,26 +69,45 @@ def _require_distinct_seasons(merged: HallSettings) -> None:
         )
 
 
+_TEMPLATE_RULES = (
+    ("late_sms_template", LATE_PLACEHOLDERS, "Late SMS template must keep the listed placeholders."),
+    (
+        "return_sms_template",
+        RETURN_PLACEHOLDERS,
+        "Return SMS template must keep the listed placeholders.",
+    ),
+    (
+        "third_late_sms_template",
+        THIRD_LATE_PLACEHOLDERS,
+        "Third-late SMS template must keep the listed placeholders.",
+    ),
+    (
+        "permission_approved_sms_template",
+        PERMISSION_SMS_PLACEHOLDERS,
+        "Permission SMS template must keep the listed placeholders.",
+    ),
+    (
+        "guest_digest_sms_template",
+        DIGEST_PLACEHOLDERS,
+        "Guest digest SMS template must keep the listed placeholders.",
+    ),
+)
+
+
 def _require_sms_placeholders(
     merged: HallNotifications, changes: dict[str, object]
 ) -> None:
-    if "late_sms_template" in changes and not template_keeps_placeholders(
-        merged.late_sms_template, LATE_PLACEHOLDERS
-    ):
+    for field, placeholders, message in _TEMPLATE_RULES:
+        if field in changes and not template_keeps_placeholders(
+            getattr(merged, field), placeholders
+        ):
+            raise ApiError(422, "validation_error", message, field=field)
+    if "academic_year_start" in changes and not month_day_exists(merged.academic_year_start):
         raise ApiError(
             422,
             "validation_error",
-            "Late SMS template must keep the listed placeholders.",
-            field="late_sms_template",
-        )
-    if "return_sms_template" in changes and not template_keeps_placeholders(
-        merged.return_sms_template, RETURN_PLACEHOLDERS
-    ):
-        raise ApiError(
-            422,
-            "validation_error",
-            "Return SMS template must keep the listed placeholders.",
-            field="return_sms_template",
+            "Academic year start must be a real day, such as 07-01.",
+            field="academic_year_start",
         )
 
 
@@ -96,7 +120,9 @@ def _save_hall_patch(
 ) -> None:
     now_text = clock.format_instant(clock.utc_now())
     assignments = ", ".join(f"{key} = ?" for key in changes)
-    values = [changes[key] for key in changes]
+    values = [
+        "\n".join(value) if isinstance(value, list) else value for value in changes.values()
+    ]
     connection.execute(
         f"""
         UPDATE hall_settings
@@ -159,6 +185,8 @@ def update_notifications(
     account: SettingsDep,
     connection: ConnectionDep,
 ) -> HallNotifications:
+    if "office_sms_phones" in body.model_fields_set and body.office_sms_phones is not None:
+        body.office_sms_phones = normalize_office_phones(body.office_sms_phones)
     current = load_notifications(connection)
     merged, changes = apply_patch(current, body)
     if not changes:

@@ -315,6 +315,7 @@ def test_guest_stays_resident(database_path: Path, monkeypatch: pytest.MonkeyPat
             "status",
             "payment_status",
             "bucket",
+            "guest_identity_provided",
         }
         detail_only = {
             "host_resident_id",

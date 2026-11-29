@@ -523,6 +523,7 @@ def test_guest_stays_staff(database_path: Path, monkeypatch: pytest.MonkeyPatch)
             "status",
             "payment_status",
             "bucket",
+            "guest_identity_provided",
         }
         for item in pending_body["items"]:
             assert set(item) == summary_keys

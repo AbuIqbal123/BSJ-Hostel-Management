@@ -152,7 +152,7 @@ type SessionValue = {
   loadGuestStays: (when: GuestWhen, offset?: number) => Promise<GuestListResult>;
   loadAwaitingGuestStays: () => Promise<GuestListResult>;
   loadGuestStay: (guestStayId: string) => Promise<GuestResult>;
-  submitGuestStay: (body: GuestStayCreate) => Promise<string | null>;
+  submitGuestStay: (body: GuestStayCreate) => Promise<{ error: string | null; id: string | null }>;
   updateGuestStay: (guestStayId: string, body: GuestStayCreate) => Promise<string | null>;
   cancelGuestStay: (guestStayId: string) => Promise<HallFailure | null>;
   decideGuestStay: (guestStayId: string, decision: "approved" | "rejected") => Promise<string | null>;
@@ -161,7 +161,11 @@ type SessionValue = {
   /** GET that returns text, such as the register CSV. */
   staffText: (path: string) => Promise<StaffReply>;
   /** POST multipart field `evidence` for a guest receipt. */
-  staffFile: (path: string, file: StaffFile) => Promise<StaffReply>;
+  staffFile: (
+    path: string,
+    file: StaffFile,
+    fields?: { name?: string; extra?: Record<string, string> },
+  ) => Promise<StaffReply>;
   /** GET binary evidence and keep a cache copy the screen can show. */
   staffPreview: (path: string) => Promise<StaffPreview>;
 };
@@ -817,7 +821,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const submitGuestStay = useCallback(async (body: GuestStayCreate) => {
     if (!sessionRef.current) {
-      return "Sign in again";
+      return { error: "Sign in again", id: null };
     }
     try {
       const response = await authorized("/api/v1/me/guest-stays", {
@@ -826,11 +830,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify(body),
       });
       if (response.status === 201) {
-        return null;
+        const created: unknown = await response.json();
+        const id =
+          created && typeof created === "object" && typeof (created as { id?: unknown }).id === "string"
+            ? (created as { id: string }).id
+            : null;
+        return { error: id ? null : "The hall could not be reached", id };
       }
-      return await errorMessage(response);
+      return { error: await errorMessage(response), id: null };
     } catch {
-      return "The hall could not be reached";
+      return { error: "The hall could not be reached", id: null };
     }
   }, []);
 
@@ -1159,7 +1168,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const staffFile = useCallback(async (path: string, file: StaffFile): Promise<StaffReply> => {
+  const staffFile = useCallback(async (
+    path: string,
+    file: StaffFile,
+    fields?: { name?: string; extra?: Record<string, string> },
+  ): Promise<StaffReply> => {
     const unreachable = { ok: false as const, message: "The hall could not be reached", details: null, code: null };
     if (!sessionRef.current) {
       return { ...unreachable, message: "Sign in again" };
@@ -1167,7 +1180,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const form = new FormData();
       // React Native fetch reads this shape. The hall sniffs the bytes and ignores the type.
-      form.append("evidence", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+      form.append(fields?.name ?? "evidence", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+      for (const [key, value] of Object.entries(fields?.extra ?? {})) {
+        form.append(key, value);
+      }
       const response = await authorized(`/api/v1${path}`, { method: "POST", body: form });
       const json: unknown = await readJson(response);
       if (response.ok) {

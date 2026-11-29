@@ -1,0 +1,6 @@
+$kind: http-request
+method: GET
+url: '{{baseUrl}}/api/v1/me/guest-stays/{{guestStayId}}/identity-document'
+order: 2000
+description: |-
+  Caller: the host. Metadata only. A roommate receives 404.

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict
 
 from app.shared.page import PageDep
+from app.residents.guests.identity import ARRIVAL_REQUIRED, identity_required, identity_stored
 from app.residents.guests.records import (
     derive_bucket,
     record_guest_stay,
@@ -248,6 +249,8 @@ def record_guest_arrival(
             "guest_not_expected",
             "That guest is not expected for arrival today.",
         )
+    if not identity_stored(connection, guest_stay_id):
+        raise identity_required(ARRIVAL_REQUIRED)
     if not (row["guest_start_date"] <= today <= row["guest_end_date"]):
         raise ApiError(
             409,

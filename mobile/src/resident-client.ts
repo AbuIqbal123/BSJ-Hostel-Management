@@ -143,6 +143,7 @@ export type GuestStay = GuestStayCard & {
   roommateApprovalRequired: boolean;
   waitingOnRoommate: boolean;
   waitingOnProvost: boolean;
+  guestIdentityProvided: boolean;
 };
 
 export type GuestStayCreate = {
@@ -584,6 +585,7 @@ export function readGuestStay(value: unknown): GuestStay | null {
     roommateApprovalRequired,
     waitingOnRoommate,
     waitingOnProvost,
+    guestIdentityProvided: value.guest_identity_provided === true,
   };
 }
 
