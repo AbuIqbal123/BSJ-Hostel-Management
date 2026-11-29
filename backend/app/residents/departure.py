@@ -12,7 +12,13 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Literal
 
+from app.residents.guests.decisions import (
+    cancel_unarrived_guest_stays,
+    refresh_pending_guest_approvals_for_room,
+)
 from app.residents.identity.documents import clear_identity_document
+from app.residents.outings.transitions import move_outings
+from app.residents.permissions.transitions import move_permissions
 from app.shared import clock
 from app.shared.audit import record_audit
 from app.shared.auth.accounts import end_access
@@ -56,6 +62,7 @@ def end_residency(
     *,
     actor_user_id: str,
     kind: LeaveKind,
+    push_jobs: list | None = None,
 ) -> LeaveRefusal | None:
     row = connection.execute(
         """
@@ -94,37 +101,26 @@ def end_residency(
         return LeaveRefusal("account_in_use", "guest_in_hall")
 
     now_text = clock.format_instant(clock.utc_now())
-    connection.execute(
-        """
-        UPDATE outings
-        SET status = 'cancelled', cancelled_at = ?, updated_at = ?
-        WHERE resident_id = ? AND status = 'planned'
-        """,
-        (now_text, now_text, resident_id),
+    left_room_id = row["room_id"]
+    move_outings(
+        connection,
+        from_statuses=("planned",),
+        to_status="cancelled",
+        updated_at=now_text,
+        resident_id=resident_id,
+        fields={"cancelled_at": now_text},
     )
-    connection.execute(
-        """
-        UPDATE permissions
-        SET status = 'cancelled', updated_at = ?
-        WHERE resident_id = ? AND status IN ('pending', 'approved')
-        """,
-        (now_text, resident_id),
+    move_permissions(
+        connection,
+        from_statuses=("pending", "approved"),
+        to_status="cancelled",
+        updated_at=now_text,
+        resident_id=resident_id,
     )
-    connection.execute(
-        """
-        UPDATE guest_stays
-        SET
-          status = 'cancelled',
-          decided_by = NULL,
-          decided_at = NULL,
-          decision_note = NULL,
-          updated_at = ?
-        WHERE host_resident_id = ?
-          AND arrived_at IS NULL
-          AND departed_at IS NULL
-          AND status IN ('pending', 'approved')
-        """,
-        (now_text, resident_id),
+    cancel_unarrived_guest_stays(
+        connection,
+        host_resident_id=resident_id,
+        updated_at=now_text,
     )
     end_access(connection, resident_id, now_text)
     _former_room(connection)
@@ -166,6 +162,15 @@ def end_residency(
         ),
     )
     clear_identity_document(connection, resident_id)
+    jobs = refresh_pending_guest_approvals_for_room(
+        connection,
+        room_id=left_room_id,
+        now_text=now_text,
+        trigger_actor_user_id=actor_user_id,
+        trigger_reason="a roommate was offboarded",
+    )
+    if push_jobs is not None:
+        push_jobs.extend(jobs)
     if kind == "self":
         action = "resident.deleted"
         summary = "The resident deleted her account."

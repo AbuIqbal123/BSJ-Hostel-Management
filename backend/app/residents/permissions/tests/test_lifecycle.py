@@ -445,13 +445,13 @@ def test_permission_lifecycle(database_path: Path, monkeypatch: pytest.MonkeyPat
         assert permission_row(database_path, STAFF_EXPIRE_ID)["status"] == "approved"
         queue_before = client.get("/api/v1/permissions", headers=auth(warden))
         assert queue_before.status_code == 200
-        assert permission_row(database_path, STAFF_EXPIRE_ID)["status"] == "approved"
+        assert permission_row(database_path, STAFF_EXPIRE_ID)["status"] == "expired"
         expired_staff = client.post(
             "/api/v1/permissions/expire-passed",
             headers=auth(warden),
         )
         assert expired_staff.status_code == 200
-        assert expired_staff.json()["permissions_expired"] == 1
+        assert expired_staff.json()["permissions_expired"] == 0
         assert permission_row(database_path, STAFF_EXPIRE_ID)["status"] == "expired"
 
         queue = client.get("/api/v1/permissions", headers=auth(warden))
@@ -894,3 +894,116 @@ def test_cancel_does_not_expire_another_residents_permission(
             "That record was not found.",
         )
         assert permission_row(database_path, STAFF_EXPIRE_ID)["status"] == "approved"
+
+
+def test_same_day_home_going_stays_pending_past_departure_skew(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Same-day home-going is decidable after departure+5m; it expires at end of hall day."""
+    from datetime import timedelta
+
+    from app.main import app
+    from app.shared import clock
+
+    frozen = FrozenClock()
+    monkeypatch.setattr(clock, "utc_now", frozen.utc_now)
+    body = {
+        "permission_type": "home_going",
+        "short_place": "Lucknow",
+        "address": "14, Civil Lines, Lucknow",
+        "reason": "Family visit.",
+        "departure_at": "2026-09-30T13:00:00Z",
+        "expected_return_at": "2026-09-30T18:29:00Z",
+    }
+    with TestClient(app) as client:
+        issue_people(database_path)
+        resident = sign_in(client, "24-GLLB-118", role_credential("resident"))
+        warden = sign_in(client, "warden.sara", role_credential("warden"))
+        created = client.post("/api/v1/me/permissions", headers=auth(resident), json=body)
+        assert created.status_code == 201
+        permission_id = created.json()["id"]
+        frozen.moment = frozen.moment + timedelta(minutes=10)
+        decided = client.post(
+            f"/api/v1/permissions/{permission_id}/decision",
+            headers=auth(warden),
+            json={"decision": "approved"},
+        )
+        assert decided.status_code == 200
+        assert decided.json()["status"] == "approved"
+
+        frozen.moment = datetime(2026, 9, 30, 13, 0, tzinfo=timezone.utc)
+        resident = sign_in(client, "24-GLLB-118", role_credential("resident"))
+        second = client.post(
+            "/api/v1/me/permissions",
+            headers=auth(resident),
+            json={**body, "short_place": "Kanpur", "address": "2 Mall Road, Kanpur"},
+        )
+        assert second.status_code == 201
+        expire_id = second.json()["id"]
+        frozen.moment = datetime(2026, 9, 30, 18, 30, tzinfo=timezone.utc)
+        warden = sign_in(client, "warden.sara", role_credential("warden"))
+        refused = client.post(
+            f"/api/v1/permissions/{expire_id}/decision",
+            headers=auth(warden),
+            json={"decision": "approved"},
+        )
+        assert_error(
+            refused,
+            409,
+            "not_pending",
+            "Only a pending permission can be approved or rejected (current status: expired).",
+        )
+        stored = client.get(
+            f"/api/v1/permissions/{expire_id}",
+            headers=auth(warden),
+        )
+        assert stored.status_code == 200
+        assert stored.json()["status"] == "expired"
+
+
+def test_decide_keeps_expiry_when_returning_not_pending(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 409 after expiry still leaves the row expired, and the queue drops it."""
+    from datetime import timedelta
+
+    from app.main import app
+    from app.shared import clock
+
+    frozen = FrozenClock()
+    monkeypatch.setattr(clock, "utc_now", frozen.utc_now)
+    body = {
+        "permission_type": "late_night",
+        "short_place": "Women's College",
+        "reason": "Seminar.",
+        "departure_at": "2026-09-30T13:00:00Z",
+        "expected_return_at": "2026-09-30T16:00:00Z",
+    }
+    with TestClient(app) as client:
+        issue_people(database_path)
+        resident = sign_in(client, "24-GLLB-118", role_credential("resident"))
+        warden = sign_in(client, "warden.sara", role_credential("warden"))
+        created = client.post("/api/v1/me/permissions", headers=auth(resident), json=body)
+        assert created.status_code == 201
+        permission_id = created.json()["id"]
+        frozen.moment = frozen.moment + timedelta(minutes=10)
+        refused = client.post(
+            f"/api/v1/permissions/{permission_id}/decision",
+            headers=auth(warden),
+            json={"decision": "approved"},
+        )
+        assert_error(
+            refused,
+            409,
+            "not_pending",
+            "Only a pending permission can be approved or rejected (current status: expired).",
+        )
+        stored = client.get(
+            f"/api/v1/permissions/{permission_id}",
+            headers=auth(warden),
+        )
+        assert stored.status_code == 200
+        assert stored.json()["status"] == "expired"
+        queue = client.get("/api/v1/permissions", headers=auth(warden))
+        assert queue.status_code == 200
+        assert all(item["id"] != permission_id for item in queue.json()["items"])

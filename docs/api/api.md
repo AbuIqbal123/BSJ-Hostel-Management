@@ -2157,9 +2157,11 @@ Body: [ErrorResponse](#schema-errorresponse).
 **Who.** resident. Bearer access token.
 
 Caller: resident. Marks this resident's planned ordinary outings whose
-expected return has passed as cancelled, and marks unused approved
-permissions whose expected return has passed as expired. GET routes do
-not perform this work. Safe to call before painting home or lists.
+expected return has passed as cancelled, marks unused approved
+permissions whose expected return has passed as expired, and marks
+waiting permissions whose departure is past the submit clock skew as
+expired. GET routes do not perform this work. Safe to call before
+painting home or lists.
 
 **Responses**
 
@@ -2258,7 +2260,7 @@ Body: [ErrorResponse](#schema-errorresponse).
 **Who.** resident. Bearer access token.
 
 Caller: resident. The provost decides later. Also expires this resident's unused approved permissions whose
-expected return has passed. Submitting does
+expected return has passed, and waiting permissions whose departure is past the submit clock skew. Submitting does
 not let the resident leave. The hall pass can be used for this permission
 only after it is approved and the gate scans it inside the use window.
 
@@ -2608,9 +2610,8 @@ of the resident's current room; `permission_type` is late-night or home going;
 `created_from` and `created_to` are inclusive UTC bounds on
 `created_at`; `q` matches the resident's name or room label.
 `order=departure` sorts by departure, soonest first. Each item is a PermissionReview (includes resident
-identity). Does not expire passed permissions; call
-POST /api/v1/permissions/expire-passed first when the queue needs a
-fresh status.
+identity). Runs the same expiry path as POST /api/v1/permissions/expire-passed
+before listing, so stale pending rows leave the queue.
 
 **Parameters**
 
@@ -2661,8 +2662,11 @@ Body: [ErrorResponse](#schema-errorresponse).
 **Who.** warden or provost. Bearer access token.
 
 Caller: warden or provost. Marks every unused approved permission whose
-expected return has passed as expired. GET queue and GET-by-id do not
-perform this work. Safe to call before opening the queue.
+expected return has passed as expired. Waiting late-night permissions, and
+waiting home-going permissions that span more than one hall day, expire when
+departure is past the submit clock skew. A waiting same-day home-going
+expires at the end of that hall day. The staff queue list also runs this
+path. GET-by-id does not. Safe to call before opening the queue.
 
 **Responses**
 
@@ -2760,7 +2764,8 @@ Body: [ErrorResponse](#schema-errorresponse).
 Caller: warden or provost. Only a `pending` permission can be decided.
 Gate staff cannot decide. Before deciding,
 expires this permission if it is an unused approved request whose
-expected return has already passed. Approval does not create an outing
+expected return has already passed, or a waiting request whose departure
+is past the submit clock skew. Approval does not create an outing
 and does not by itself let a scan succeed before the use window.
 Rejection leaves ordinary outings available.
 
@@ -4892,10 +4897,12 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 **Who.** gate, warden, or provost. Bearer access token.
 
-Caller: gate, warden, or provost. The guest must currently be in the hall.
-Closes the stay. Departure is still recorded when the end date has
-already passed. Empty POST body; no client-supplied time.
-`departure_time` equals `recorded_at` (same server clock tick).
+Caller: gate, warden, or provost. The guest must currently be in the hall
+(arrived, not yet departed). The stay may be approved, or still waiting if
+arrival was already recorded. Arrival itself stays approved-only. Closes the
+stay. Departure is still recorded when the end date has already passed.
+Empty POST body; no client-supplied time. `departure_time` equals
+`recorded_at` (same server clock tick).
 
 **Parameters**
 

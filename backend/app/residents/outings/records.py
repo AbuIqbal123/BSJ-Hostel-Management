@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from app.shared import clock
+from app.residents.outings.transitions import move_outings
 from app.shared.audit import record_audit
 
 
@@ -348,15 +349,16 @@ def record_outing(
 
 
 def expire_passed_plans(connection: sqlite3.Connection, resident_id: str, now_text: str) -> int:
-    rows = connection.execute(
-        """
-        UPDATE outings
-        SET status = 'cancelled', cancelled_at = ?, updated_at = ?
-        WHERE resident_id = ? AND status = 'planned' AND expected_return_at < ?
-        RETURNING id, place
-        """,
-        (now_text, now_text, resident_id, now_text),
-    ).fetchall()
+    rows = move_outings(
+        connection,
+        from_statuses=("planned",),
+        to_status="cancelled",
+        updated_at=now_text,
+        resident_id=resident_id,
+        before_column="expected_return_at",
+        before_instant=now_text,
+        fields={"cancelled_at": now_text},
+    )
     for row in rows:
         record_outing(
             connection,

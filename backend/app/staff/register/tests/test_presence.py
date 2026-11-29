@@ -808,3 +808,37 @@ def test_register_presence(database_path: Path, monkeypatch: pytest.MonkeyPatch)
 
     ARTIFACT.write_text(json.dumps(expected, indent=2) + "\n", encoding="utf-8")
     assert json.loads(ARTIFACT.read_text(encoding="utf-8")) == expected
+
+
+def test_late_resident_is_absent_from_outside_filter(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A resident past grace is on late, not on state=outside."""
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        issue_staff(database_path)
+        issue_residents(database_path)
+        store_register_day(database_path)
+        warden = sign_in(client, "warden.sara", role_credential("warden"))
+        headers = auth_headers(warden)
+        outside = client.get(
+            "/api/v1/register/residents",
+            params={"state": "outside"},
+            headers=headers,
+        )
+        assert outside.status_code == 200
+        outside_ids = {item["id"] for item in outside.json()["items"]}
+        assert MARYAM_ID in outside_ids
+        assert ZARA_ID not in outside_ids
+        late = client.get(
+            "/api/v1/register/residents",
+            params={"state": "late"},
+            headers=headers,
+        )
+        assert late.status_code == 200
+        late_ids = {item["id"] for item in late.json()["items"]}
+        assert ZARA_ID in late_ids
+        assert MARYAM_ID not in late_ids

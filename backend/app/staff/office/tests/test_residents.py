@@ -458,3 +458,57 @@ def test_list_hides_deleted_accounts_not_usernames(
         assert deleted.status_code == 204
         after = client.get("/api/v1/admin/residents", headers=headers)
         assert after.json()["total"] == 0
+
+
+def test_old_hall_pass_is_refused_after_reissue(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.main import app
+    from app.shared import clock
+    from app.shared.auth.security import hash_password
+
+    gate_id = "a11ce000-0000-4000-8000-000000000001"
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        issue_people(database_path)
+        connection = sqlite3.connect(database_path)
+        try:
+            connection.execute(
+                """
+                INSERT INTO users (
+                  id, role, username, full_name, password_hash, status, created_at, updated_at
+                ) VALUES (?, 'gate', 'gate.fatima', 'Fatima Khan', ?, 'active', ?, ?)
+                """,
+                (gate_id, hash_password(role_credential("gate")), CREATED, CREATED),
+            )
+            connection.execute(
+                "INSERT INTO staff (user_id, job_title) VALUES (?, 'Gatekeeper')",
+                (gate_id,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        provost = sign_in(client, "provost.halima", role_credential("provost"))
+        reissued = client.post(
+            f"/api/v1/admin/residents/{AISHA_ID}/hall-pass/reissue",
+            headers={"Authorization": f"Bearer {provost['access_token']}"},
+        )
+        assert reissued.status_code == 200
+        new_qr = reissued.json()["qr_payload"]
+        assert new_qr.startswith("bsj:v1:")
+        assert new_qr != AISHA_QR
+        gate = sign_in(client, "gate.fatima", role_credential("gate"))
+        headers = {"Authorization": f"Bearer {gate['access_token']}"}
+        old = client.post(
+            "/api/v1/gate/scans",
+            headers=headers,
+            json={"qr_payload": AISHA_QR},
+        )
+        assert_error(old, 404, "unknown_hall_pass")
+        current = client.post(
+            "/api/v1/gate/scans",
+            headers=headers,
+            json={"qr_payload": new_qr},
+        )
+        assert current.status_code == 409
+        assert current.json()["error"]["code"] == "no_outing_planned"
