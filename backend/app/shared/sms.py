@@ -1,7 +1,8 @@
 """Guardian and office SMS. Development uses the mock driver only.
 
 dedupe_key text is fixed by the CHECK on guardian_messages (migration 0029).
-A second insert of the same key does nothing.
+A second insert of the same key does nothing, except a guest digest may
+replace a failed row for that phone and hall date.
 """
 
 from __future__ import annotations
@@ -133,14 +134,29 @@ def _insert_message(
     else:
         dedupe_key = f"digest:{digest_hall_date}:{phone}"
     message_id = str(uuid.uuid4())
-    cursor = connection.execute(
+    # Digests may retry a failed send for the same phone and hall date.
+    # Other notice types stay insert-once.
+    if notice_type == "guest_digest":
+        conflict = """
+        ON CONFLICT (dedupe_key) DO UPDATE SET
+          body = excluded.body,
+          driver = excluded.driver,
+          status = excluded.status,
+          provider_reference = excluded.provider_reference,
+          error = excluded.error,
+          created_at = excluded.created_at
+        WHERE guardian_messages.status = 'failed'
         """
+    else:
+        conflict = "ON CONFLICT (dedupe_key) DO NOTHING"
+    cursor = connection.execute(
+        f"""
         INSERT INTO guardian_messages (
           id, outing_id, resident_id, permission_id, year_key, digest_hall_date,
           notice_type, dedupe_key, recipient_phone, body,
           driver, status, provider_reference, error, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (dedupe_key) DO NOTHING
+        {conflict}
         """,
         (
             message_id,
@@ -438,19 +454,22 @@ def run_guest_digest(
     """Record one digest per office phone for this hall date.
 
     Returns None when nothing is sent: no phones, no new approvals, or this
-    hall date already has a digest row. The hour setting is not a gate.
+    hall date already has a successful digest. A failed digest for the same
+    day may be tried again. The hour setting is not a gate.
     """
     hall_day = clock.hall_calendar_date(now_text)
     hall_date = hall_day.isoformat()
-    occupied = connection.execute(
+    already_sent = connection.execute(
         """
         SELECT 1 FROM guardian_messages
-        WHERE notice_type = 'guest_digest' AND digest_hall_date = ?
+        WHERE notice_type = 'guest_digest'
+          AND digest_hall_date = ?
+          AND status = 'sent'
         LIMIT 1
         """,
         (hall_date,),
     ).fetchone()
-    if occupied is not None:
+    if already_sent is not None:
         return None
     settings = connection.execute(
         """
@@ -468,12 +487,24 @@ def run_guest_digest(
         WHERE notice_type = 'guest_digest' AND status = 'sent'
         """
     ).fetchone()["at"]
-    if last_sent is None:
-        watermark = hall_date_start_utc(hall_day)
-        operator = ">="
-    else:
+    if last_sent is not None:
         watermark = last_sent
         operator = ">"
+    else:
+        # No successful digest yet. If an earlier day failed, start at that
+        # hall day so those approvals are not skipped forever.
+        earliest_failed = connection.execute(
+            """
+            SELECT MIN(digest_hall_date) AS day
+            FROM guardian_messages
+            WHERE notice_type = 'guest_digest' AND status = 'failed'
+            """
+        ).fetchone()["day"]
+        if earliest_failed is not None:
+            watermark = hall_date_start_utc(date.fromisoformat(earliest_failed))
+        else:
+            watermark = hall_date_start_utc(hall_day)
+        operator = ">="
     stays = connection.execute(
         f"""
         SELECT

@@ -7320,13 +7320,15 @@ Body: [ErrorResponse](#schema-errorresponse).
 Caller: provost, or `Authorization: Bearer` set to `SMS_DIGEST_TOKEN`
 when that secret is configured. Records one mock SMS to each office
 phone for guest stays that became approved (or later departed) after
-the last successful digest, or since the start of the hall day when
-none has succeeded. A second call on the same hall date does nothing.
-No office phones, or no stays in that window, returns 204 and records
-nothing. The body is at most 480 characters. When the lines do not fit
-it ends with `+N more in app`. `guest_digest_hour` is the clock a later
-job should use. This route does not check the hour, and Fly cron is
-not enabled.
+the last successful digest, or since the start of the earliest failed
+digest's hall day when none has succeeded, or since the start of today
+when there is no digest row. A second call on the same hall date after
+a successful send does nothing. A failed digest for that day may be
+tried again. No office phones, or no stays in that window, returns 204
+and records nothing. The body is at most 480 characters. When the lines
+do not fit it ends with `+N more in app`. `guest_digest_hour` is the
+clock a later job should use. This route does not check the hour, and
+Fly cron is not enabled.
 
 **Responses**
 

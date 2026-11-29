@@ -509,6 +509,130 @@ def body_text(path: Path) -> str:
     return "\n".join(row[0] for row in rows)
 
 
+def test_guest_digest_retries_a_failed_day(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed digest may be sent again, and the next day still covers that window."""
+    from app.main import app
+    from app.shared import clock
+
+    frozen = FrozenClock(NOW)
+    monkeypatch.setattr(clock, "utc_now", frozen.utc_now)
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        connection = sqlite3.connect(database_path)
+        try:
+            connection.execute("PRAGMA foreign_keys=ON;")
+            _room(connection, ROOM_A, "204", "B-204")
+            _user(
+                connection,
+                PROVOST_ID,
+                "provost",
+                "provost.halima",
+                "Halima Begum",
+                role_credential("provost"),
+                "Provost",
+            )
+            _resident(
+                connection,
+                AISHA_ID,
+                "24-GLLB-118",
+                ROOM_A,
+                "Aisha Khan",
+                "+919876543210",
+                "bsj:v1:aisha",
+                "inside",
+            )
+            _guest(
+                connection,
+                "ab120000-0000-4000-8000-000000000011",
+                "Failed Day Guest",
+                "2026-09-30T10:00:00Z",
+            )
+            connection.execute(
+                """
+                UPDATE hall_settings
+                SET office_sms_phones = '+919800000001'
+                WHERE id = 'hall'
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO guardian_messages (
+                  id, outing_id, resident_id, permission_id, year_key, digest_hall_date,
+                  notice_type, dedupe_key, recipient_phone, body,
+                  driver, status, provider_reference, error, created_at
+                ) VALUES (
+                  'bb100000-0000-4000-8000-0000000000f1',
+                  NULL, NULL, NULL, NULL, '2026-09-30',
+                  'guest_digest', 'digest:2026-09-30:+919800000001', '+919800000001',
+                  'Earlier failed digest.', 'dlt', 'failed', NULL,
+                  'Live SMS driver is not configured in this build.',
+                  '2026-09-30T14:00:00Z'
+                )
+                """
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        provost = _sign_in(client, "provost.halima", role_credential("provost"))
+        headers = _bearer(provost)
+        retry = client.post("/api/v1/admin/sms/guest-digest", headers=headers)
+        assert retry.status_code == 200
+        assert retry.json()["stay_count"] == 1
+        assert retry.json()["message_count"] == 1
+        assert "Failed Day Guest" in body_text(database_path)
+        connection = sqlite3.connect(database_path)
+        try:
+            row = connection.execute(
+                """
+                SELECT status, body FROM guardian_messages
+                WHERE dedupe_key = 'digest:2026-09-30:+919800000001'
+                """
+            ).fetchone()
+        finally:
+            connection.close()
+        assert row is not None
+        assert row[0] == "sent"
+        assert "Failed Day Guest" in row[1]
+
+        again = client.post("/api/v1/admin/sms/guest-digest", headers=headers)
+        assert again.status_code == 204
+
+        frozen.moment = datetime(2026, 10, 1, 15, 0, tzinfo=timezone.utc)
+        connection = sqlite3.connect(database_path)
+        try:
+            connection.execute("PRAGMA foreign_keys=ON;")
+            connection.execute(
+                """
+                UPDATE guardian_messages
+                SET status = 'failed', provider_reference = NULL,
+                    error = 'Live SMS driver is not configured in this build.',
+                    body = 'Failed again.'
+                WHERE notice_type = 'guest_digest'
+                """
+            )
+            _guest(
+                connection,
+                "ab120000-0000-4000-8000-000000000012",
+                "Next Day Guest",
+                "2026-10-01T10:00:00Z",
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        # No successful digest remains. The next hall day must still include
+        # the failed day's approval, not only stays decided after midnight.
+        provost = _sign_in(client, "provost.halima", role_credential("provost"))
+        headers = _bearer(provost)
+        nxt = client.post("/api/v1/admin/sms/guest-digest", headers=headers)
+        assert nxt.status_code == 200
+        texts = body_text(database_path)
+        assert "Failed Day Guest" in texts
+        assert "Next Day Guest" in texts
+
+
 def test_guest_digest_truncates_a_long_list(
     database_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
