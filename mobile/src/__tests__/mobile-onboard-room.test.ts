@@ -20,10 +20,9 @@ describe("signupRecovery", () => {
 });
 
 describe("identityStepError", () => {
-  it("asks for a label, then a file, and caps the note", () => {
-    expect(identityStepError(null, false, "")).toBe("Choose Aadhaar, a student ID, or a passport");
-    expect(identityStepError("aadhaar", false, "")).toBe("Add a photo or a PDF");
-    expect(identityStepError("aadhaar", true, "x".repeat(201))).toBe("Keep the note to 200 characters");
-    expect(identityStepError("student_id", true, "  front  ")).toBeNull();
+  it("asks for the student ID file and caps the note", () => {
+    expect(identityStepError(false, "")).toBe("Upload your student ID");
+    expect(identityStepError(true, "x".repeat(201))).toBe("Keep the note to 200 characters");
+    expect(identityStepError(true, "  front  ")).toBeNull();
   });
 });

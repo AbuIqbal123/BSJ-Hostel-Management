@@ -19,13 +19,10 @@ export function signupRecovery(message: string): SignupRecovery | null {
   return null;
 }
 
-/** The identity step stays put until a label and a prepared file are both here. */
-export function identityStepError(kind: string | null, hasFile: boolean, note: string): string | null {
-  if (kind !== "aadhaar" && kind !== "student_id" && kind !== "passport") {
-    return "Choose Aadhaar, a student ID, or a passport";
-  }
+/** Signup identity is always a student ID. She stays until a prepared file is here. */
+export function identityStepError(hasFile: boolean, note: string): string | null {
   if (!hasFile) {
-    return "Add a photo or a PDF";
+    return "Upload your student ID";
   }
   if (note.trim().length > 200) {
     return "Keep the note to 200 characters";
