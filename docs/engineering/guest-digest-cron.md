@@ -2,7 +2,7 @@
 
 The hall can text the office once a day with guest stays that were approved. The route is `POST /api/v1/admin/sms/guest-digest`. It is implemented. Nothing in Fly calls it.
 
-`guest_digest_hour` on the notification settings is the hall-local hour that job should use. The default is 20, which is 8:00 PM in `Asia/Kolkata` (14:30 UTC). The route does not look at the clock. A person or a job may call it at any time. The second call on the same hall date does not send again.
+`guest_digest_hour` on the notification settings is the hall-local hour that job should use. The default is 20, which is 8:00 PM in `Asia/Kolkata` (14:30 UTC). The route does not look at the clock. A person or a job may call it at any time. A second call on the same hall date does not send again after a **successful** send. A failed digest for that day may be tried again.
 
 ## Not enabled
 
