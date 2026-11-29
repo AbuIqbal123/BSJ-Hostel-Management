@@ -1,0 +1,6 @@
+$kind: http-request
+method: GET
+url: '{{baseUrl}}/api/v1/guest-stays/{{guestStayId}}/identity-document'
+order: 1000
+description: |-
+  Caller: warden or provost. Metadata only. Gate staff receive 403.

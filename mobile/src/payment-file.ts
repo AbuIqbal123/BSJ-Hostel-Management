@@ -1,21 +1,26 @@
-/** Receipt rules for a guest payment. The phone converts images before upload. */
+/** Receipt rules for a guest payment. File kind and size live in upload-file. */
 
 import { record, text, type Json } from "@/json";
 import { pageQuery } from "@/list-page";
+import { EMPTY_FILE, MAX_UPLOAD_BYTES, displayName } from "@/upload-file";
 
-export const MAX_EVIDENCE_BYTES = 2 * 1024 * 1024;
+export { EMPTY_FILE, displayName };
+export {
+  PHOTO_TOO_LARGE,
+  PHOTO_UNREADABLE,
+  UNSUPPORTED_FILE,
+  contentType,
+  evidenceKind,
+  type EvidenceKind,
+} from "@/upload-file";
+
+export const MAX_EVIDENCE_BYTES = MAX_UPLOAD_BYTES;
 
 export const PDF_TOO_LARGE =
   "That file is too large. Take a photo of the receipt instead or choose a smaller PDF.";
-export const UNSUPPORTED_FILE = "Choose a photo or a PDF";
-export const PHOTO_TOO_LARGE = "That photo is still too large. Choose a smaller one";
-export const EMPTY_FILE = "That file is empty";
-export const PHOTO_UNREADABLE = "That photo could not be read";
 export const PAYMENT_LOCKED = "Payment cannot change after arrival";
 export const CLOSED_STAY = "Payment cannot change on a closed stay";
 export const NOTE_REQUIRED = "A note is required to mark this paid";
-
-export type EvidenceKind = "jpeg" | "png" | "pdf" | "convert" | "unsupported";
 
 export type PaymentCard = {
   id: string;
@@ -35,34 +40,6 @@ export type PaymentStay = PaymentCard & {
   evidenceName: string | null;
   evidenceType: string | null;
 };
-
-export function evidenceKind(contentType: string | null, filename: string): EvidenceKind {
-  const type = (contentType ?? "").toLowerCase().split(";")[0]?.trim() ?? "";
-  const name = filename.toLowerCase();
-  if (type === "application/pdf" || name.endsWith(".pdf")) {
-    return "pdf";
-  }
-  if (type === "image/png" || (type === "" && name.endsWith(".png"))) {
-    return "png";
-  }
-  if (
-    type === "image/jpeg" ||
-    type === "image/jpg" ||
-    (type === "" && (name.endsWith(".jpg") || name.endsWith(".jpeg")))
-  ) {
-    return "jpeg";
-  }
-  if (
-    type === "image/heic" ||
-    type === "image/heif" ||
-    name.endsWith(".heic") ||
-    name.endsWith(".heif") ||
-    type.startsWith("image/")
-  ) {
-    return "convert";
-  }
-  return "unsupported";
-}
 
 export function paymentLabel(status: "paid" | "unpaid"): "Paid" | "Not paid" {
   return status === "paid" ? "Paid" : "Not paid";
@@ -96,16 +73,10 @@ export function pdfDecision(bytes: number): string | null {
   if (bytes <= 0) {
     return EMPTY_FILE;
   }
-  if (bytes > MAX_EVIDENCE_BYTES) {
+  if (bytes > MAX_UPLOAD_BYTES) {
     return PDF_TOO_LARGE;
   }
   return null;
-}
-
-export function displayName(filename: string, fallback: string): string {
-  const base = filename.split(/[/\\]/).pop()?.replaceAll("\0", "").trim() ?? "";
-  const cut = base.slice(0, 255);
-  return cut.length > 0 ? cut : fallback;
 }
 
 /** The name sent with the file. JPEG is always receipt.jpg, never a HEIC name. */
@@ -115,10 +86,6 @@ export function uploadName(kind: "jpeg" | "pdf", original: string): string {
   }
   const name = displayName(original, "receipt.pdf");
   return name.toLowerCase().endsWith(".pdf") ? name : "receipt.pdf";
-}
-
-export function contentType(kind: "jpeg" | "pdf"): "image/jpeg" | "application/pdf" {
-  return kind === "jpeg" ? "image/jpeg" : "application/pdf";
 }
 
 function card(item: Json): PaymentCard | null {

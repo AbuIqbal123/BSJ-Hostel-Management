@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import calendar
+import re
 import secrets
 import sqlite3
 
 from typing import Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.shared.errors import ApiError
 
 from app.shared.like import like_contains
 from app.shared.schemas import Destination, DestinationList
@@ -32,6 +36,12 @@ SETTINGS_COLUMNS = (
 NOTIFICATIONS_COLUMNS = (
     "late_sms_template",
     "return_sms_template",
+    "third_late_sms_template",
+    "permission_approved_sms_template",
+    "guest_digest_sms_template",
+    "academic_year_start",
+    "office_sms_phones",
+    "guest_digest_hour",
 )
 
 LATE_PLACEHOLDERS = (
@@ -46,6 +56,29 @@ RETURN_PLACEHOLDERS = (
     "{returned_at_local}",
     "{hall_name}",
 )
+THIRD_LATE_PLACEHOLDERS = (
+    "{resident_name}",
+    "{room}",
+    "{late_count}",
+    "{academic_year}",
+    "{hall_name}",
+)
+PERMISSION_SMS_PLACEHOLDERS = (
+    "{resident_name}",
+    "{room}",
+    "{permission_type}",
+    "{leave_local}",
+    "{return_local}",
+    "{hall_name}",
+)
+DIGEST_PLACEHOLDERS = (
+    "{hall_name}",
+    "{hall_date}",
+    "{count}",
+    "{lines}",
+)
+E164 = re.compile(r"^\+[1-9][0-9]{7,14}$")
+MAX_OFFICE_PHONES = 8
 
 HHMM = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
 MMDD = r"^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
@@ -93,12 +126,24 @@ class HallNotifications(BaseModel):
     model_config = ConfigDict(extra="forbid")
     late_sms_template: str
     return_sms_template: str
+    third_late_sms_template: str
+    permission_approved_sms_template: str
+    guest_digest_sms_template: str
+    academic_year_start: str
+    office_sms_phones: list[str]
+    guest_digest_hour: int
 
 
 class HallNotificationsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     late_sms_template: str | None = Field(default=None, min_length=1)
     return_sms_template: str | None = Field(default=None, min_length=1)
+    third_late_sms_template: str | None = Field(default=None, min_length=1)
+    permission_approved_sms_template: str | None = Field(default=None, min_length=1)
+    guest_digest_sms_template: str | None = Field(default=None, min_length=1)
+    academic_year_start: str | None = Field(default=None, pattern=MMDD)
+    office_sms_phones: list[str] | None = Field(default=None, max_length=MAX_OFFICE_PHONES)
+    guest_digest_hour: int | None = Field(default=None, ge=0, le=23)
 
 
 def load_settings(connection: sqlite3.Connection) -> HallSettings:
@@ -114,7 +159,41 @@ def load_notifications(connection: sqlite3.Connection) -> HallNotifications:
         f"SELECT {', '.join(NOTIFICATIONS_COLUMNS)} FROM hall_settings WHERE id = 'hall'"
     ).fetchone()
     assert row is not None
-    return HallNotifications(**{key: row[key] for key in NOTIFICATIONS_COLUMNS})
+    values = {key: row[key] for key in NOTIFICATIONS_COLUMNS}
+    raw_phones = values["office_sms_phones"]
+    values["office_sms_phones"] = [part for part in raw_phones.split("\n") if part]
+    return HallNotifications(**values)
+
+
+def month_day_exists(value: str) -> bool:
+    """MM-DD that occurs in a non-leap year, so 29 February is refused."""
+    month = int(value[:2])
+    day = int(value[3:5])
+    return 1 <= day <= calendar.monthrange(2025, month)[1]
+
+
+def normalize_office_phones(phones: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in phones:
+        phone = raw.strip()
+        if not E164.fullmatch(phone):
+            raise ApiError(
+                422,
+                "validation_error",
+                "Each office SMS phone needs a country code, such as +919876543210.",
+                field="office_sms_phones",
+            )
+        if phone in seen:
+            raise ApiError(
+                422,
+                "validation_error",
+                "Office SMS phones cannot repeat.",
+                field="office_sms_phones",
+            )
+        seen.add(phone)
+        cleaned.append(phone)
+    return cleaned
 
 
 def template_keeps_placeholders(template: str, required: tuple[str, ...]) -> bool:

@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from app.residents.guests.decisions import awaiting_roommate_sql, decision_summary
+from app.residents.guests.identity import PRESENT_SQL
 from app.shared.audit import record_audit
 from app.shared.like import like_contains
 
@@ -66,6 +67,7 @@ class GuestStayBody(BaseModel):
     payment_evidence_content_type: str | None = None
     payment_evidence_uploaded_at: str | None = None
     payment_evidence_uploaded_by: str | None = None
+    guest_identity_provided: bool
     arrived_at: str | None = None
     departed_at: str | None = None
     created_at: str
@@ -84,6 +86,7 @@ class GuestStaySummaryBody(BaseModel):
     status: GuestStatus
     payment_status: PaymentStatus
     bucket: GuestBucket
+    guest_identity_provided: bool
 
 
 class GuestStayPageBody(BaseModel):
@@ -142,7 +145,7 @@ def _bucket_sql(
         "AND guest_stays.departed_at IS NULL"
     )
     if bucket == "pending":
-        return "guest_stays.status = 'pending'", []
+        return f"guest_stays.status = 'pending' AND {PRESENT_SQL}", []
     if bucket == "rejected":
         return "guest_stays.status = 'rejected'", []
     if bucket == "cancelled":
@@ -289,6 +292,7 @@ SELECT
   guest_stays.payment_evidence_content_type,
   guest_stays.payment_evidence_uploaded_at,
   guest_stays.payment_evidence_uploaded_by,
+  guest_stays.guest_identity_uploaded_at,
   guest_stays.arrived_at,
   guest_stays.departed_at,
   guest_stays.created_at
@@ -346,6 +350,7 @@ def _body_from_row(
         payment_evidence_content_type=row["payment_evidence_content_type"],
         payment_evidence_uploaded_at=row["payment_evidence_uploaded_at"],
         payment_evidence_uploaded_by=row["payment_evidence_uploaded_by"],
+        guest_identity_provided=row["guest_identity_uploaded_at"] is not None,
         arrived_at=row["arrived_at"],
         departed_at=row["departed_at"],
         created_at=row["created_at"],
@@ -373,6 +378,7 @@ def _summary_from_row(row: sqlite3.Row, today: str) -> GuestStaySummaryBody:
             departed_at=row["departed_at"],
             today=today,
         ),
+        guest_identity_provided=row["guest_identity_uploaded_at"] is not None,
     )
 
 

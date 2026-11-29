@@ -14,7 +14,17 @@ import uuid
 from dataclasses import dataclass
 from typing import Literal
 
+from app.shared.auth.roles import REGISTER
 from app.shared.push import PushJob
+
+# Phones of the register (warden and provost). A new permission request is narrower.
+_REGISTER_ROLES = tuple(sorted(REGISTER))
+_REQUEST_PUSH_ROLES: dict[
+    Literal["permission_requested", "guest_stay_requested"], tuple[str, ...]
+] = {
+    "permission_requested": ("warden",),
+    "guest_stay_requested": _REGISTER_ROLES,
+}
 
 DecisionKind = Literal["permission_decided", "guest_stay_decided"]
 
@@ -122,7 +132,7 @@ def record_late_outings(connection: sqlite3.Connection, now_text: str) -> list[P
                 record_id=row["id"],
                 resident_id=row["resident_id"],
                 notification_id=f"resident_late:{row['id']}",
-                staff=True,
+                staff_roles=_REGISTER_ROLES,
             )
         )
     return jobs
@@ -320,5 +330,5 @@ def request_push(
         record_id=record_id,
         resident_id=resident_id,
         notification_id=f"{kind}:{record_id}",
-        staff=True,
+        staff_roles=_REQUEST_PUSH_ROLES[kind],
     )

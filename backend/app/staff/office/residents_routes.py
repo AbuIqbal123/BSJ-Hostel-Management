@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal, Self
 
 from fastapi import APIRouter, Query
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.residents.departure import end_residency, leave_message
 from app.shared.page import PageDep
 from app.shared import clock
 from app.shared.audit import record_audit
@@ -43,6 +46,62 @@ _NOT_CLEARABLE = {
     "guardian_phone",
     "status",
 }
+_PROVOST_ONLY = "This account cannot do that."
+_OFFBOARD_CAP = 100
+
+
+class OffboardRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    resident_ids: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(
+        min_length=1,
+        max_length=_OFFBOARD_CAP,
+    )
+
+
+class OffboardResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    outcome: Literal["ok", "refused"]
+    code: Literal["account_in_use", "not_found"] | None = None
+    message: str | None = None
+
+    @model_validator(mode="after")
+    def _reason_matches_outcome(self) -> Self:
+        refused = self.code is not None or self.message is not None
+        if self.outcome == "ok" and refused:
+            raise ValueError("An offboard that succeeded has no refusal.")
+        if self.outcome == "refused" and (self.code is None or self.message is None):
+            raise ValueError("A refused offboard names a code and a message.")
+        return self
+
+
+class OffboardBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    results: list[OffboardResult]
+
+
+def _require_provost(role: str) -> None:
+    if not can_suspend(role):
+        raise ApiError(403, "forbidden", _PROVOST_ONLY)
+
+
+def _offboard_result(
+    connection: sqlite3.Connection, resident_id: str, actor_id: str
+) -> OffboardResult:
+    refusal = end_residency(
+        connection,
+        resident_id,
+        actor_user_id=actor_id,
+        kind="provost",
+    )
+    if refusal is None:
+        return OffboardResult(id=resident_id, outcome="ok")
+    return OffboardResult(
+        id=resident_id,
+        outcome="refused",
+        code=refusal.code,
+        message=leave_message("provost", refusal),
+    )
 
 
 @router.get("/residents", response_model=ResidentAccountPage)
@@ -136,6 +195,47 @@ def admin_create_resident(
             room_label=created.room_label,
         ),
     )
+
+
+@router.post(
+    "/residents/offboard",
+    response_model=OffboardBatch,
+    response_model_exclude_none=True,
+)
+def admin_offboard_residents(
+    body: OffboardRequest,
+    account: OfficeDep,
+    connection: ConnectionDep,
+) -> OffboardBatch:
+    _require_provost(account.role)
+    results = [
+        _offboard_result(connection, resident_id, account.id)
+        for resident_id in body.resident_ids
+    ]
+    return OffboardBatch(results=results)
+
+
+@router.post(
+    "/residents/{resident_id}/offboard",
+    response_model=OffboardResult,
+    response_model_exclude_none=True,
+)
+def admin_offboard_resident(
+    resident_id: str,
+    account: OfficeDep,
+    connection: ConnectionDep,
+) -> OffboardResult:
+    _require_provost(account.role)
+    refusal = end_residency(
+        connection,
+        resident_id,
+        actor_user_id=account.id,
+        kind="provost",
+    )
+    if refusal is not None:
+        status = 404 if refusal.code == "not_found" else 409
+        raise ApiError(status, refusal.code, leave_message("provost", refusal))
+    return OffboardResult(id=resident_id, outcome="ok")
 
 
 @router.get("/residents/{resident_id}", response_model=ResidentAccount)

@@ -164,6 +164,12 @@ def test_admin_settings(database_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             "permission_early_minutes",
             "late_sms_template",
             "return_sms_template",
+            "third_late_sms_template",
+            "permission_approved_sms_template",
+            "guest_digest_sms_template",
+            "academic_year_start",
+            "office_sms_phones",
+            "guest_digest_hour",
         }
         assert forbidden_names.isdisjoint(body_defaults.keys())
         for key in (

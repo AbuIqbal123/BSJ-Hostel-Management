@@ -18,6 +18,7 @@ from app.shared.audit import record_audit
 from app.shared.db import INTEGRITY_ERRORS, get_connection
 from app.shared.errors import ApiError
 from app.shared.auth.accounts import insert_user, revoke_live_sessions, set_password
+from app.shared.auth.identity_gate import refuse_without_identity_document
 from app.shared.auth.roles import RESIDENT, Role
 from app.shared.auth.rate_limit import (
     client_key,
@@ -182,6 +183,7 @@ def _load_account(connection: sqlite3.Connection, user_id: str) -> Account | Non
 
 
 def current_user(
+    request: Request,
     connection: ConnectionDep,
     authorization: Annotated[str | None, Header()] = None,
 ) -> Account:
@@ -191,6 +193,13 @@ def current_user(
         raise ApiError(401, "unauthenticated", _SIGN_IN_AGAIN)
     if token_version != account.token_version:
         raise ApiError(401, "unauthenticated", _SIGN_IN_AGAIN)
+    refuse_without_identity_document(
+        connection,
+        role=account.role,
+        user_id=account.id,
+        method=request.method,
+        path=request.url.path,
+    )
     return account
 
 

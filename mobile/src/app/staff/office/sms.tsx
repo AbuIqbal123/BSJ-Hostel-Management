@@ -19,7 +19,13 @@ import { text } from "@/theme/text";
 import { useDebouncedValue } from "@/use-debounced-value";
 import { useFilteredPagedList } from "@/use-filtered-paged-list";
 
-type NoticeFilter = "late_notice" | "return_notice" | null;
+type NoticeFilter =
+  | "late_notice"
+  | "return_notice"
+  | "third_late"
+  | "permission_approved"
+  | "guest_digest"
+  | null;
 type StatusFilter = "sent" | "failed" | null;
 
 type SmsFilters = {
@@ -103,6 +109,9 @@ function OfficeSmsScreen() {
             { value: null, label: "All notices" },
             { value: "late_notice" as const, label: "Late" },
             { value: "return_notice" as const, label: "Return" },
+            { value: "third_late" as const, label: "Third late" },
+            { value: "permission_approved" as const, label: "Approved" },
+            { value: "guest_digest" as const, label: "Guest digest" },
           ] as const
         ).map((item) => (
           <FilterChip

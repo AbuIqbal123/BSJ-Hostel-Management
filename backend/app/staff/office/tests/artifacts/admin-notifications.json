@@ -1,7 +1,13 @@
 {
   "defaults": {
     "late_sms_template": "{resident_name} ({room}) was expected to return to {hall_name} by {expected_return_local} and has not yet returned. Please contact the Hall Office if you need to speak to the duty warden.",
-    "return_sms_template": "{resident_name} ({room}) has returned to {hall_name} at {returned_at_local}. Thank you."
+    "return_sms_template": "{resident_name} ({room}) has returned to {hall_name} at {returned_at_local}. Thank you.",
+    "third_late_sms_template": "{resident_name} ({room}) has been late returning to {hall_name} {late_count} times since {academic_year}. Please contact the Hall Office.",
+    "permission_approved_sms_template": "{resident_name} ({room}) has an approved {permission_type} from {hall_name}. Leave {leave_local}. Return {return_local}.",
+    "guest_digest_sms_template": "{hall_name} guest approvals {hall_date} ({count}): {lines}",
+    "academic_year_start": "07-01",
+    "office_sms_phones": [],
+    "guest_digest_hour": 20
   },
   "patched": {
     "late_sms_template": "{resident_name} ({room}) was late returning to {hall_name} by {expected_return_local}. Please contact the Hall Office."

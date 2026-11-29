@@ -1,0 +1,13 @@
+$kind: http-request
+method: POST
+url: '{{baseUrl}}/api/v1/admin/residents/offboard'
+order: 6100
+description: |-
+  Caller: provost. Ends residency for each id, at most 100. One refusal does not
+  stop the others. Body: { "resident_ids": ["…"] }.
+body:
+  type: json
+  content: |-
+    {
+      "resident_ids": ["{{residentId}}"]
+    }

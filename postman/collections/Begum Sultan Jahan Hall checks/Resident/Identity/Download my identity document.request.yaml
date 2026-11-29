@@ -1,0 +1,6 @@
+$kind: http-request
+method: GET
+url: '{{baseUrl}}/api/v1/me/identity-document/file'
+order: 3000
+description: |-
+  Caller: resident. The stored file. Cache-Control is private, no-store. The name is identity-document-<id>.<ext>. Closed until a file is stored.

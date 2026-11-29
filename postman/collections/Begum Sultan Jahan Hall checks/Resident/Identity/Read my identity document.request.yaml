@@ -1,0 +1,6 @@
+$kind: http-request
+method: GET
+url: '{{baseUrl}}/api/v1/me/identity-document'
+order: 2000
+description: |-
+  Caller: resident. Metadata for her stored identity document. 404 when none is stored. This route stays open so she can finish onboarding.

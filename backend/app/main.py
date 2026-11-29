@@ -34,6 +34,7 @@ from app.shared.errors import (
     unhandled_exception_handler,
     validation_error_handler,
 )
+from app.shared.observability import init_observability
 from app.shared.request_context import RequestContext, current_request_id
 from app.shared.migrate import MIGRATIONS, SCHEMA_VERSION, applied_migrations, migrate
 from app.shared.auth.routes import router as auth_router
@@ -42,6 +43,7 @@ from app.residents.home.routes import router as home_router
 from app.residents.account_routes import router as account_router
 from app.residents.notifications.routes import router as notifications_router
 from app.residents.hall_pass.routes import router as hall_pass_router
+from app.residents.identity.routes import router as identity_router
 from app.residents.guests.routes import router as guests_router
 from app.residents.guests.staff_routes import router as guest_staff_router
 from app.residents.outings.routes import router as outings_router
@@ -56,6 +58,7 @@ from app.staff.office.blocks_routes import router as office_blocks_router
 from app.staff.office.rooms_routes import router as office_rooms_router
 from app.staff.office.destinations_routes import router as office_destinations_router
 from app.staff.office.residents_routes import router as office_residents_router
+from app.staff.office.identity_routes import router as office_identity_router
 from app.staff.office.staff_routes import router as office_staff_router
 from app.staff.office.password_routes import router as office_password_router
 from app.staff.office.audit_routes import router as office_audit_router
@@ -71,6 +74,7 @@ ROUTERS = (
     account_router,
     notifications_router,
     hall_pass_router,
+    identity_router,
     guests_router,
     guest_staff_router,
     outings_router,
@@ -85,6 +89,7 @@ ROUTERS = (
     office_rooms_router,
     office_destinations_router,
     office_residents_router,
+    office_identity_router,
     office_staff_router,
     office_password_router,
     office_audit_router,
@@ -137,6 +142,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
+init_observability()
 app = FastAPI(lifespan=lifespan, docs_url="/docs", redoc_url="/redoc")
 for router in ROUTERS:
     app.include_router(router)
@@ -227,7 +233,10 @@ class CommitBeforeResponse:
             if message["type"] == "http.response.start" and not started:
                 try:
                     commit_request(scope)
-                except Exception:  # noqa: BLE001 - a failed commit is always a 500, whatever raised it
+                except Exception as exc:  # noqa: BLE001 - a failed commit is always a 500, whatever raised it
+                    from app.shared.observability import report_exception
+
+                    report_exception(exc)
                     failed = True
                     started = True
                     encoded = json.dumps(

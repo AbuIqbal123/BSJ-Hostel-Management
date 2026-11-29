@@ -23,6 +23,7 @@ The service records which migration file it has applied in `schema_migrations`, 
 - [Accounts](#accounts)
   - [People](#people)
   - [Residents](#residents)
+  - [Resident identity documents](#resident-identity-documents)
   - [Staff](#staff)
   - [Signed-in session](#signed-in-session)
 - [Permissions](#permissions)
@@ -67,7 +68,7 @@ The rules in this document are the contract. The room inventory is taken from th
 - A guest stay keeps one decision row for each roommate who approves or rejects it, and one hall-office row. The hall-office row stores `role` `provost` as the slot. That slot is not the account role. `actor_user_id` is the warden or provost who decided. The required roommates are the other residents on the host's room now whose accounts are active. The host is not among them. A suspended resident who has not been moved still occupies a bed, and she is not a required roommate. When no other active resident shares the room, there is no roommate to ask. The stay stays waiting until every roommate required now and the hall office have approved, in either order. Either no rejects it at once. A roommate's no leaves the staff decision on the stay empty. The hall office's no, and the yes that completes approval, name that warden or provost on the stay. The rows stay, including after a roommate moves, and a host edit does not clear them.
 - Emergency alerts are not in this version. An alert must not approve leave or change whether a resident is outside.
 - Parents and guardians do not use the app. A text message is the only channel to them.
-- A resident may self-onboard with her full name, enrolment number, chosen password, own phone, guardian name and phone, and a selected block and room. On that form the resident phone and the guardian phone are Indian mobiles: +91 followed by exactly 10 digits. The account starts **active**, can sign in immediately, and receives its hall pass. Staff (gate, warden, provost) are never self-onboarded. She can delete that account from the phone. Deletion asks for her current password, revokes her sessions, cancels planned outings and permissions and guest stays that have not arrived, and frees her room. Her name, phone, guardian, enrolment, and hall pass are removed. The account is suspended under a new username she does not know, so the old enrolment can be used again and sign-in with it fails. Outings, permissions, guest stays, and audit rows the hall already kept stay, without her name. Deletion is refused while she is outside or a guest of hers is still in the hall. The first deletion creates an inactive Utility room, `Utility-former`, that holds these accounts and is not offered at signup.
+- A resident may self-onboard with her full name, enrolment number, chosen password, own phone, guardian name and phone, and a selected block and room. On that form the resident phone and the guardian phone are Indian mobiles: +91 followed by exactly 10 digits. The account starts **active**, can sign in immediately, and receives its hall pass. The phone then stores her identity document. Until that file is stored, resident routes under `/api/v1/me` refuse with `identity_document_required`, except the upload and the metadata read she needs to finish. Staff (gate, warden, provost) are never self-onboarded. She can delete that account from the phone. Deletion asks for her current password, revokes her sessions, cancels planned outings and permissions and guest stays that have not arrived, and frees her room. Her name, phone, guardian, enrolment, hall pass, and identity document are removed. The account is suspended under a new username she does not know, so the old enrolment can be used again and sign-in with it fails. Outings, permissions, guest stays, and audit rows the hall already kept stay, without her name. Deletion is refused while she is outside or a guest of hers is still in the hall. The first deletion creates an inactive Utility room, `Utility-former`, that holds these accounts and is not offered at signup. The provost can end residency the same way for one resident or for a list of at most 100 (`POST /api/v1/admin/residents/{id}/offboard` and `POST /api/v1/admin/residents/offboard`). That path does not ask for her password. A resident who is outside or still has a guest in the hall is refused; in a bulk call the others still leave. An already-offboarded id is ok again and does not write another audit row.
 - Every time a person sees is India time, on a 12-hour clock. Every date a person sees is the day, the month name, and the year.
 
 ## Still for the hall to decide
@@ -151,6 +152,12 @@ The season is a date. Summer starts on 1 April and winter starts on 1 October. A
 | scan_duplicate_window_seconds | Whole number | Yes | Still open. Default 45. | How long a second scan of the same resident is ignored. Whole seconds from 0 to 600. |
 | late_sms_template | Text | Yes | The message below | Late guardian SMS template. Stored on this settings row; read and updated only through GET/PATCH `/api/v1/admin/notifications` (not hall settings). |
 | return_sms_template | Text | Yes | The message below | Return guardian SMS template. Stored on this settings row; read and updated only through GET/PATCH `/api/v1/admin/notifications` (not hall settings). |
+| academic_year_start | Month and day | Yes | Default 1 July (`07-01`) | Opens the academic year on the hall calendar. The year runs from the latest such day through the day before the next one. 29 February is refused, because the day has to exist every year. Read and updated only through GET/PATCH `/api/v1/admin/notifications`. |
+| third_late_sms_template | Text | Yes | The message below | Guardian SMS when a resident's late notices in the academic year first reach three. Same notifications route. |
+| permission_approved_sms_template | Text | Yes | The message below | Guardian SMS when a late-night or home-going permission is approved. Same notifications route. |
+| guest_digest_sms_template | Text | Yes | The message below | Office SMS listing guest stays that became approved. Same notifications route. |
+| office_sms_phones | Text | Yes | Empty until the provost sets them | One E.164 number per line, at most eight. Empty means the guest digest sends nothing. The notifications response is a list. |
+| guest_digest_hour | Whole number | Yes | Default 20 | Hall-local hour, 0 through 23, when a later job should call the digest. The digest route itself does not check the hour. |
 | updated_at | Instant | Yes | System, whenever these settings change | Shown in the 12-hour form. Updated when either hall settings or notification templates change. |
 
 Late message:
@@ -162,6 +169,24 @@ Return message:
 > {resident_name} ({room}) has returned to {hall_name} at {returned_at_local}. Thank you.
 
 The time blanks are filled in the 12-hour form, for example 7:00 PM. A date in those blanks is the day, the month name, and the year, for example 18 September 2026, 7:00 PM. `{room}` is the room label, such as `B-204`.
+
+Third-late message:
+
+> {resident_name} ({room}) has been late returning to {hall_name} {late_count} times since {academic_year}. Please contact the Hall Office.
+
+`{late_count}` is how many late notices she has in this academic year, including the one just recorded. `{academic_year}` is the day that year opened, such as 1 July 2026.
+
+Permission message:
+
+> {resident_name} ({room}) has an approved {permission_type} from {hall_name}. Leave {leave_local}. Return {return_local}.
+
+`{permission_type}` is `late night` or `home going`. Leave and return use the same 12-hour form as the other messages.
+
+Guest digest:
+
+> {hall_name} guest approvals {hall_date} ({count}): {lines}
+
+`{count}` is how many stays are in the digest. `{lines}` is one line per stay: guest name, host name, room, and the stay dates. The filled digest is at most 480 characters. When the lines do not fit, the text keeps the earliest lines and ends with `+N more in app`.
 
 ## Places
 
@@ -267,10 +292,28 @@ The resident's own phone is separate from the guardian phone. Self-onboard and o
 | guardian_phone | Phone | Yes | Self-onboard, or provost from that same record | Country code required. Late and return messages go to this number. The provost may correct it later. |
 | qr_token | Text | Yes when active. | System, when the account is created active (including self-onboard and office create), and again when a warden or the provost issues a new hall pass | The hall-pass code. Unique. |
 | presence | Choice | Yes | System. Starts as inside. Changes when a gate scan records an exit or a return. | Inside or outside. This is presence in the hall, not sign-in. |
+| identity_document_kind | Choice | Empty until a document is stored | The resident on signup, or a warden or the provost for an office-created resident | `aadhaar`, `student_id`, or `passport`. Empty means no document. |
+| identity_document_note | Text | Empty if she writes nothing | The same upload | At most 200 characters. A blank note is stored as empty. |
+| identity_document_original_name | Text | Empty until a document is stored | The file name she sent, with any path removed | Display only. At most 255 characters. |
+| identity_document_content_type | Choice | Empty until a document is stored | The file header, not the client's content type | `image/jpeg`, `image/png`, or `application/pdf`. |
+| identity_document_uploaded_at | Instant | Empty until a document is stored | System, at the upload | When this file was stored. A replacement overwrites it. |
+| identity_document_uploaded_by | Identifier | Empty until a document is stored | The resident, or the warden or provost who uploaded for her | The user id. |
 | created_at | Instant | Yes | System | When the profile was created. |
 | updated_at | Instant | Yes | System | When it last changed. |
 
 The hall pass code stays the same from outing to outing. It changes only when a warden or the provost issues a new one. The resident phone returns that code on her hall pass only while the window of an outing she can use is open. A warden or the provost does that on the resident's record, for example after a lost phone or because someone else has seen the code. They do not type the new code. The system makes a new random code, puts it in place of the old one at that moment, and writes an audit log entry. The old code stops working immediately. The resident's phone shows the new code the next time it loads the pass.
+
+An identity document is required before a resident uses the hall phone, including a resident who was already on file when the column arrived and an office-created resident until the office uploads one. The metadata on the resident row is what lists read. The bytes live in their own table and are not joined into a list. A replacement writes the metadata and the bytes again. Deleting her account removes both.
+
+### Resident identity documents
+
+One row per resident, and only while a file is stored.
+
+| Detail | Kept as | Required | Where it comes from | Rule |
+|---|---|---|---|---|
+| resident_user_id | Identifier | Yes | The resident | The resident's user id. One file. |
+| content | File bytes | Yes | The upload | JPEG, PNG, or PDF. From 1 byte through 2 MiB (2097152). |
+| size_bytes | Whole number | Yes | System, the length of `content` | Must equal that length. |
 
 ### Staff
 
@@ -306,7 +349,7 @@ One row per phone that asked for push. Any signed-in account may register its ph
 | created_at | Instant | Yes | System | First registration. |
 | updated_at | Instant | Yes | System | Last registration. |
 
-The row is deleted when she signs out on that phone, or when Expo reports the token `DeviceNotRegistered`. Push is sent to wardens and the provost on a new permission request, a new guest-stay request, and a resident becoming late; and to a resident when her permission or guest stay is decided and when she becomes late. A late push goes once per outing, with no quiet hours or batching. The badge is the recipient's unread count. Push is best effort: it is sent after the record is saved, and a failure is logged, never shown to the caller. The server sends no "outing window ending" reminder; the phone schedules that locally from the outing's expected_return_at and grace_ends_at.
+The row is deleted when she signs out on that phone, or when Expo reports the token `DeviceNotRegistered`. Push is sent to wardens on a new permission request, and to wardens and the provost on a new guest-stay request and a resident becoming late; and to a resident when her permission or guest stay is decided and when she becomes late. A late push goes once per outing, with no quiet hours or batching. The badge is the recipient's unread count. Push is best effort: it is sent after the record is saved, and a failure is logged, never shown to the caller. The server sends no "outing window ending" reminder; the phone schedules that locally from the outing's expected_return_at and grace_ends_at.
 
 ### Signed-in session
 
@@ -479,6 +522,12 @@ Guests are not accounts and have no hall pass.
 | payment_evidence_content_type | Text | Empty when no file. | System, from the file header | `image/jpeg`, `image/png`, or `application/pdf`. |
 | payment_evidence_uploaded_at | Instant | Empty when no file. | System, when the bytes are stored | |
 | payment_evidence_uploaded_by | Identifier | Empty when no file. | The warden or provost who uploaded it | |
+| guest_identity_kind | Choice | Empty until a document is stored | The host, on upload | `aadhaar`, `student_id`, or `passport`. Empty means no document. |
+| guest_identity_note | Text | Empty if she writes nothing | The same upload | At most 200 characters. A blank note is stored as empty. |
+| guest_identity_original_name | Text | Empty until a document is stored | The file name she sent, with any path removed | Display only. At most 255 characters. |
+| guest_identity_content_type | Choice | Empty until a document is stored | The file header, not the client's content type | `image/jpeg`, `image/png`, or `application/pdf`. |
+| guest_identity_uploaded_at | Instant | Empty until a document is stored | System, at the upload | When this file was stored. A replacement overwrites it. |
+| guest_identity_uploaded_by | Identifier | Empty until a document is stored | The host | The user id. |
 | decided_by | Identifier | Empty while waiting, empty if the resident cancels, and empty when a roommate rejects. Yes when the provost rejects, and yes when the stay becomes approved. | The provost who rejected, or the provost whose yes completed approval | A waiting stay has no staff decision yet, even if the provost has already said yes and a roommate is still required. A resident edit is allowed only while waiting and before arrival, and it leaves this field empty. It does not remove decision rows. |
 | decided_at | Instant | Empty in the same cases as decided_by. Yes when the provost rejects, and yes when the stay becomes approved. | System, at that moment | When a roommate's yes is the one that completes approval, this is that moment, and decided_by is still the provost. |
 | decision_note | Text | Empty if the provost writes nothing, empty while waiting, and empty when a roommate rejects | The provost may type it | Stored on the stay when her no rejects it, or when approval completes. A roommate's note stays on her decision row. |
@@ -490,6 +539,8 @@ Guests are not accounts and have no hall pass.
 | updated_at | Instant | Yes | System | When it last changed. |
 
 The length of the stay counts the start date and the end date. It must be at least 1 day and at most the hall's maximum. Before arrival, the start date must be at least the lead time after today's hall date. With the confirmed defaults, a new stay starts tomorrow or later, and the stay is at most 7 days. A resident edit uses the same lead time, because an edit is allowed only before arrival.
+
+Applying creates a waiting stay before the guest identity document is stored. Roommates and staff are not told until that file is stored. A roommate decision, a hall-office decision, and gate arrival are refused until the blob exists. The host may replace the file while the stay is pending or approved and the guest has not arrived. A second upload does not tell anyone again. The host, a warden, or the provost can read the metadata and the file. A roommate and gate staff cannot.
 
 The state and the times agree:
 
@@ -540,7 +591,17 @@ One row per stay. The blob is the receipt. The metadata columns on `guest_stays`
 | content | Blob | Yes | The uploaded file | Between 1 byte and 2 MiB. Not converted. |
 | size_bytes | Number | Yes | System | Equal to the length of `content`. |
 
-Arrival is allowed only when the stay is approved, payment is paid, arrival is still empty, and today's hall date falls on the start date, the end date, or a day between them.
+### Guest stay identity document
+
+One row per stay. The blob is the guest's identity document. The metadata columns on `guest_stays` say whether it is present, what kind it is, who uploaded it, and what type it is. A list does not join this table.
+
+| Detail | Kept as | Required | Where it comes from | Rule |
+|---|---|---|---|---|
+| guest_stay_id | Identifier | Yes | The stay | Primary key. References that stay. |
+| content | Blob | Yes | The uploaded file | Between 1 byte and 2 MiB. Not converted. |
+| size_bytes | Number | Yes | System | Equal to the length of `content`. |
+
+Arrival is allowed only when the stay is approved, payment is paid, the guest identity document is stored, arrival is still empty, and today's hall date falls on the start date, the end date, or a day between them.
 
 Departure is allowed when the guest has arrived, departure is still empty, and the stay is approved or waiting. The stay then becomes departed. A departure while the stay is still waiting leaves the decision empty.
 
@@ -550,7 +611,7 @@ These are worked out when someone looks. They are not stored.
 
 | List | Who is on it |
 |---|---|
-| Waiting | The stay is waiting. |
+| Waiting | The stay is waiting, and the guest identity document is stored. A stay with no document is not on this list. |
 | Upcoming | Approved, not yet arrived, and today's hall date is before the start date. |
 | Expected today | Approved, paid, not yet arrived, and today's hall date is within the stay. |
 | Not expected | Approved, not yet arrived, and not Upcoming and not Expected today. |
@@ -565,17 +626,31 @@ The gate's expected list is every approved stay that has not arrived and whose d
 
 ## Messages to the parent or guardian
 
-One record per attempt. An outing gets at most one late notice and one return notice. The phone number is the guardian phone. It is copied onto the attempt so the record still shows the number that was used if the guardian phone is corrected later.
+One record per attempt. The same table holds late notices, return notices, the academic-year third-late notice, the permission-approval notice, and the guest digest. `outing_id` is set only for a late or return notice. `resident_id` is empty on a digest, which goes to the office phones rather than one guardian. The phone number is copied onto the attempt so the record still shows the number that was used if it is corrected later.
+
+`dedupe_key` is unique. A second insert of the same key does nothing.
+
+| Notice | dedupe_key |
+|---|---|
+| Late notice | `late:` plus the outing id |
+| Return notice | `return:` plus the outing id |
+| Third late | `third_late:` plus the resident id, plus the hall date the academic year opened (`YYYY-MM-DD`) |
+| Permission approved | `permission:` plus the permission id |
+| Guest digest | `digest:` plus the hall date, plus the office phone |
 
 | Detail | Kept as | Required | Where it comes from | Rule |
 |---|---|---|---|---|
 | id | Identifier | Yes | System | Identifies this attempt. |
-| outing_id | Identifier | Yes | The outing | The outing. |
-| resident_id | Identifier | Yes | The resident on that outing | The resident. |
-| notice_type | Choice | Yes | System | Late notice, or return notice. |
-| recipient_phone | Phone | Yes | Copied from the resident's guardian phone at the time of the attempt | Country code included. |
-| body | Text | Yes | System, from the hall's message and this outing | The message as it was filled in. Times in the 12-hour form. Dates as day, month name, year. |
-| driver | Choice | Yes | System, from how the hall is running | `mock` when the message is only recorded, or `dlt` when the live provider is used. |
+| outing_id | Identifier | Only for a late or return notice | The outing | Empty for the other notices. |
+| resident_id | Identifier | Except on a guest digest | The resident | Empty when the message goes to an office phone. |
+| permission_id | Identifier | Only for a permission-approval notice | The permission | Empty otherwise. |
+| year_key | Date | Only for a third-late notice | The academic-year opening, hall calendar | `YYYY-MM-DD`. Empty otherwise. |
+| digest_hall_date | Date | Only for a guest digest | The hall date of that digest | `YYYY-MM-DD`. Empty otherwise. |
+| notice_type | Choice | Yes | System | Late notice, return notice, third late, permission approved, or guest digest. |
+| dedupe_key | Text | Yes | System, from the table above | One attempt per key. |
+| recipient_phone | Phone | Yes | Guardian phone, or an office phone for a digest | Country code included. |
+| body | Text | Yes | System, from the hall's message | The message as it was filled in. Times in the 12-hour form. Dates as day, month name, year. A digest body is at most 480 characters. |
+| driver | Choice | Yes | System, from how the hall is running | `mock` when the message is only recorded, or `dlt` when the live provider is used. The live provider is still a stub: it records a failure and does not call a phone network. |
 | status | Choice | Yes | System, from the send result | Sent, or failed. |
 | provider_reference | Text | Empty when the provider gives none | The provider, when the send is accepted | |
 | error | Text | Empty unless the send failed | The provider or the system | Why it failed. |
@@ -585,10 +660,15 @@ The check runs inside the hall's service. There is no separate queue. It runs wh
 
 - Look at outings that are still outside, whose grace has ended, and which have no late notice yet.
 - Fill in the late message and send it to the guardian phone. Record sent or failed.
+- When that pass records a new late notice, count this resident's late notices since the academic year opened. Notices from before that day do not count. When the count is three or more, and this year has no third-late message yet, send that message once. A resident who was already at three or more before this rule existed gets it on her next late notice, not on the day the rule arrives. A later late notice in the same year does not send it again.
 - When the sender is the local stand-in, do not contact a phone network. Write the record, and write the audit log entry.
 - Any environment that is not the live hall refuses to start unless the sender is the local stand-in.
 
 When a return is scanned, if a late notice was sent and no return notice exists yet, send the return message. If the late notice failed, do not send a return message that pretends the guardian was told. An on-time return writes no message.
+
+When a late-night or home-going permission is approved, send the permission message to the guardian. A rejection sends nothing. Approving the same permission again does not send a second message.
+
+`POST /api/v1/admin/sms/guest-digest` builds the office digest. The caller is the provost, or a bearer equal to `SMS_DIGEST_TOKEN` when that secret is set. Stays are those whose status is approved or departed and whose decision time is after the last digest that was sent, or since the start of the hall day when no digest has been sent. A digest that failed does not move that mark. If this hall date already has a digest row, the call sends nothing. No office phones, or no stays in the window, sends nothing and writes no row. One row is written per office phone. Fly does not call this route on a schedule yet. The hour is stored so that schedule can be turned on later. See `docs/engineering/guest-digest-cron.md`.
 
 The warden's resident record shows the guardian name and one of: message sent, message failed, or nothing due yet.
 
@@ -613,6 +693,7 @@ This is the audit log: the record of who did what. Each entry is one action that
 | Signed out | auth.logout |
 | Resident self-onboarded | auth.onboard |
 | Resident deleted her account | resident.deleted |
+| Provost offboarded a resident | resident.offboarded |
 | Resident created | resident.created |
 | Resident updated | resident.updated |
 | Resident suspended | resident.suspended |
@@ -652,6 +733,9 @@ This is the audit log: the record of who did what. Each entry is one action that
 | Guest departed | guest_stay.departed |
 | Late guardian message | sms.late_notice |
 | Return guardian message | sms.return_notice |
+| Third-late guardian message | sms.third_late |
+| Permission approval message | sms.permission_approved |
+| Guest approval digest | sms.guest_digest |
 
 ## Who can do what
 
@@ -659,11 +743,15 @@ What a person may do comes from her or his role.
 
 Gate staff scan a hall pass and record a guest's arrival and departure. They do not approve a permission, they do not approve a guest stay, and they do not change residents, rooms, or settings. Their screens are the scan result, recent gate activity, and the guest lists.
 
-A warden or the provost sees the register and the late list, views waiting permission and guest-stay queues, and marks a guest paid. A warden or the provost approves or rejects a permission, and records the hall's yes or no on a guest stay. A resident who currently shares the host's room may also record a yes or no on that stay. A warden or the provost also creates and edits residents, creates gate and warden staff, rooms, blocks, and destinations, issues a new hall pass, exports the register, and reads guardian messages and the audit log. Only the provost can suspend or reinstate an account, create a provost, reset a resident, gate, or warden password, and change hall settings and notification templates. A warden changes only her own password via change-password; she cannot office-reset anyone or edit a provost. A resident can delete her own account. A deleted account is left off the office resident list and off the register counts.
+A warden or the provost sees the register and the late list, views waiting permission and guest-stay queues, and marks a guest paid. A warden or the provost approves or rejects a permission, and records the hall's yes or no on a guest stay. A resident who currently shares the host's room may also record a yes or no on that stay. A warden or the provost also creates and edits residents, stores and downloads a resident's identity document, creates gate and warden staff, rooms, blocks, and destinations, issues a new hall pass, exports the register, and reads guardian messages and the audit log. Gate staff do not read that document. Only the provost can suspend or reinstate an account, offboard one or many residents (freeing beds for year-end), create a provost, reset a resident, gate, or warden password, and change hall settings and notification templates. A warden changes only her own password via change-password; she cannot office-reset anyone or edit a provost. A resident can delete her own account. A deleted account is left off the office resident list and off the register counts.
 
 | Action | Resident | Gate | Warden | Provost |
 |---|---|---|---|---|
 | Self-onboard (active account) | Yes | | | |
+| Own identity document, required before other resident routes | Yes | | | |
+| Guest identity document on a stay she hosts, required before a decision or arrival | Yes | | | |
+| View or download a guest identity document | | | Yes | Yes |
+| Store or download a resident's identity document | | | Yes | Yes |
 | Own outing, own permission, own guest application, own hall pass, own permission-decision inbox, and a yes or no on a guest stay while she is a required roommate | Yes (active only) | | | |
 | Scan a hall pass, record a guest's arrival and departure | | Yes | Yes | Yes |
 | Register, late list, view waiting queues, mark a guest paid, upload or clear optional payment evidence | | | Yes | Yes |
@@ -673,6 +761,7 @@ A warden or the provost sees the register and the late list, views waiting permi
 | Create a provost, or edit a provost account | | | | Yes |
 | Suspend or reinstate any account | | | | Yes |
 | Hall settings and notification templates | | | | Yes |
+| Run the guest-approval SMS digest | | | | Yes |
 | Issue a new hall pass | | | Yes | Yes |
 | Reset a resident, gate, or warden password | | | | Yes |
 | Read guardian messages and the audit log | | | Yes | Yes |
@@ -689,7 +778,7 @@ The same counts are kept for the whole hall and, separately, for each block. A r
 | Permissions waiting | Permissions still waiting for a decision. Active residents only. |
 | Guests in hall | Guest stays that have arrived and have not departed. |
 | Should have left | The guest list of that name. |
-| Guest stays waiting | Guest stays still waiting. |
+| Guest stays waiting | Guest stays still waiting that already have a guest identity document. |
 
 The whole-hall figure is the sum of the blocks. Suspended residents stay in the account list. A suspended resident who is inside is left out of the inside count and register lists. A suspended resident who is outside remains in the outside or late count and list until she returns.
 
@@ -715,7 +804,7 @@ The home screen's recent lines are still those exits and returns for that reside
 
 ## Indexes
 
-Besides the unique indexes that enforce one username, one open outside outing, and one late or return notice per outing, the hall keeps these non-unique indexes so common lists stay cheap:
+Besides the unique indexes that enforce one username, one open outside outing, and one SMS attempt per `dedupe_key`, the hall keeps these non-unique indexes so common lists stay cheap:
 
 | Index | On | Why |
 |---|---|---|

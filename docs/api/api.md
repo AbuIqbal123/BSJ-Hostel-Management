@@ -32,6 +32,9 @@ Do not edit this page by hand.
   - [POST `/api/v1/me/notifications/{notification_id}/read` — Mark one row of her inbox read](#post-api-v1-me-notifications-notification_id-read)
   - [GET `/api/v1/me/hall-pass` — Hall pass for the outing she can use now](#get-api-v1-me-hall-pass)
   - [POST `/api/v1/me/account/delete` — Delete own account](#post-api-v1-me-account-delete)
+  - [POST `/api/v1/me/identity-document` — Upload own identity document](#post-api-v1-me-identity-document)
+  - [GET `/api/v1/me/identity-document` — Own identity document metadata](#get-api-v1-me-identity-document)
+  - [GET `/api/v1/me/identity-document/file` — Download own identity document](#get-api-v1-me-identity-document-file)
   - [GET `/api/v1/me/history` — Own history](#get-api-v1-me-history)
   - [GET `/api/v1/destinations` — Ordinary outing destinations](#get-api-v1-destinations)
   - [GET `/api/v1/me/outings` — Ordinary outing plans](#get-api-v1-me-outings)
@@ -58,8 +61,13 @@ Do not edit this page by hand.
   - [GET `/api/v1/me/guest-stays/{guest_stay_id}` — Own guest stay](#get-api-v1-me-guest-stays-guest_stay_id)
   - [PATCH `/api/v1/me/guest-stays/{guest_stay_id}` — Edit own guest stay](#patch-api-v1-me-guest-stays-guest_stay_id)
   - [POST `/api/v1/me/guest-stays/{guest_stay_id}/cancel` — Cancel own guest application](#post-api-v1-me-guest-stays-guest_stay_id-cancel)
+  - [POST `/api/v1/me/guest-stays/{guest_stay_id}/identity-document` — Upload a guest identity document](#post-api-v1-me-guest-stays-guest_stay_id-identity-document)
+  - [GET `/api/v1/me/guest-stays/{guest_stay_id}/identity-document` — Own guest identity document](#get-api-v1-me-guest-stays-guest_stay_id-identity-document)
+  - [GET `/api/v1/me/guest-stays/{guest_stay_id}/identity-document/file` — Download own guest identity document](#get-api-v1-me-guest-stays-guest_stay_id-identity-document-file)
   - [GET `/api/v1/guest-stays` — Guest stays](#get-api-v1-guest-stays)
   - [GET `/api/v1/guest-stays/{guest_stay_id}` — Guest stay for review](#get-api-v1-guest-stays-guest_stay_id)
+  - [GET `/api/v1/guest-stays/{guest_stay_id}/identity-document` — Guest identity document for review](#get-api-v1-guest-stays-guest_stay_id-identity-document)
+  - [GET `/api/v1/guest-stays/{guest_stay_id}/identity-document/file` — Download a guest identity document](#get-api-v1-guest-stays-guest_stay_id-identity-document-file)
   - [POST `/api/v1/guest-stays/{guest_stay_id}/decision` — Approve or reject a guest stay](#post-api-v1-guest-stays-guest_stay_id-decision)
   - [POST `/api/v1/guest-stays/{guest_stay_id}/payment` — Mark guest payment](#post-api-v1-guest-stays-guest_stay_id-payment)
   - [POST `/api/v1/guest-stays/{guest_stay_id}/payment/evidence` — Upload guest payment evidence](#post-api-v1-guest-stays-guest_stay_id-payment-evidence)
@@ -88,9 +96,14 @@ Do not edit this page by hand.
 - [Hall office](#tag-hall-office)
   - [GET `/api/v1/admin/residents` — List resident accounts](#get-api-v1-admin-residents)
   - [POST `/api/v1/admin/residents` — Create a resident](#post-api-v1-admin-residents)
+  - [POST `/api/v1/admin/residents/offboard` — Offboard residents](#post-api-v1-admin-residents-offboard)
   - [GET `/api/v1/admin/residents/{resident_id}` — Resident account](#get-api-v1-admin-residents-resident_id)
   - [PATCH `/api/v1/admin/residents/{resident_id}` — Update a resident](#patch-api-v1-admin-residents-resident_id)
   - [POST `/api/v1/admin/residents/{resident_id}/hall-pass/reissue` — Reissue a hall pass](#post-api-v1-admin-residents-resident_id-hall-pass-reissue)
+  - [POST `/api/v1/admin/residents/{resident_id}/offboard` — Offboard a resident](#post-api-v1-admin-residents-resident_id-offboard)
+  - [POST `/api/v1/admin/residents/{resident_id}/identity-document` — Upload a resident identity document](#post-api-v1-admin-residents-resident_id-identity-document)
+  - [GET `/api/v1/admin/residents/{resident_id}/identity-document` — Resident identity document metadata](#get-api-v1-admin-residents-resident_id-identity-document)
+  - [GET `/api/v1/admin/residents/{resident_id}/identity-document/file` — Download a resident identity document](#get-api-v1-admin-residents-resident_id-identity-document-file)
   - [GET `/api/v1/admin/staff` — List staff accounts](#get-api-v1-admin-staff)
   - [POST `/api/v1/admin/staff` — Create a staff account](#post-api-v1-admin-staff)
   - [PATCH `/api/v1/admin/staff/{user_id}` — Update a staff account](#patch-api-v1-admin-staff-user_id)
@@ -110,6 +123,7 @@ Do not edit this page by hand.
   - [PATCH `/api/v1/admin/notifications` — Update hall notification settings](#patch-api-v1-admin-notifications)
   - [GET `/api/v1/admin/register/export` — Export the register](#get-api-v1-admin-register-export)
   - [GET `/api/v1/admin/sms` — SMS log](#get-api-v1-admin-sms)
+  - [POST `/api/v1/admin/sms/guest-digest` — Send the guest-approval digest](#post-api-v1-admin-sms-guest-digest)
   - [GET `/api/v1/admin/audit/export` — Export the audit log](#get-api-v1-admin-audit-export)
   - [GET `/api/v1/admin/audit` — Audit log](#get-api-v1-admin-audit)
 - [Payloads](#tag-payloads)
@@ -136,7 +150,8 @@ day, the month name, and the year. `2026-09-18T13:30:00Z` is shown as
 
 The caller sends an access token as `Authorization: Bearer`, except on
 `GET /health`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, and
-`POST /api/v1/auth/onboard`.
+`POST /api/v1/auth/onboard`. `POST /api/v1/admin/sms/guest-digest` also
+accepts `SMS_DIGEST_TOKEN` as that bearer when the secret is set.
 
 Access tokens last 15 minutes. Refresh tokens last 30 days. An access token
 whose `ver` claim does not match the account's `token_version` is refused
@@ -151,6 +166,13 @@ creates an active resident who can sign in immediately. A warden or the
 provost may still create residents. A warden or the provost creates staff;
 only the provost may create a provost.
 A resident username is the enrolment number.
+
+A resident with no identity-document blob receives 403 `identity_document_required`
+on every `/api/v1/me/` route except `POST /api/v1/me/identity-document` and
+`GET /api/v1/me/identity-document`. `GET /api/v1/me/identity-document/file` stays
+closed until the blob exists. Sign-in, refresh, logout, `GET /api/v1/auth/me`,
+change-password, onboard, and `/api/v1/devices` are outside that gate. A warden
+or the provost may store and download the file. Gate staff may not.
 
 Stored state and lifecycles live in `docs/database/database.md`. This file does not
 repeat the column list. The reading copy of this contract is `docs/api/api.md`.
@@ -864,7 +886,7 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 ## <a id="tag-resident"></a>Resident
 
-The resident phone. Ordinary outings, home, destinations, and the hall pass.
+The resident phone. Ordinary outings, home, destinations, the hall pass, and her identity document under /api/v1/me. Without a stored identity document, those routes return 403 identity_document_required except POST and GET /api/v1/me/identity-document.
 
 | Method | Path | Purpose | Who |
 |---|---|---|---|
@@ -874,6 +896,9 @@ The resident phone. Ordinary outings, home, destinations, and the hall pass.
 | POST | `/api/v1/me/notifications/{notification_id}/read` | [Mark one row of her inbox read](#post-api-v1-me-notifications-notification_id-read) | resident |
 | GET | `/api/v1/me/hall-pass` | [Hall pass for the outing she can use now](#get-api-v1-me-hall-pass) | resident |
 | POST | `/api/v1/me/account/delete` | [Delete own account](#post-api-v1-me-account-delete) | resident |
+| POST | `/api/v1/me/identity-document` | [Upload own identity document](#post-api-v1-me-identity-document) | resident |
+| GET | `/api/v1/me/identity-document` | [Own identity document metadata](#get-api-v1-me-identity-document) | resident |
+| GET | `/api/v1/me/identity-document/file` | [Download own identity document](#get-api-v1-me-identity-document-file) | resident |
 | GET | `/api/v1/me/history` | [Own history](#get-api-v1-me-history) | resident |
 | GET | `/api/v1/destinations` | [Ordinary outing destinations](#get-api-v1-destinations) | Signed-in account |
 | GET | `/api/v1/me/outings` | [Ordinary outing plans](#get-api-v1-me-outings) | resident |
@@ -1311,7 +1336,7 @@ Body: [ErrorResponse](#schema-errorresponse).
 Caller: resident. She confirms with her current password. The hall
 revokes her sessions, cancels planned outings and permissions and
 guest stays that have not arrived, frees her room, and removes the
-name, phone, guardian, enrolment, and hall pass from the account.
+name, phone, guardian, enrolment, hall pass, and identity document from the account.
 Sign-in with the old enrolment then fails. History the hall must keep
 stays, without her name. Refused while she is outside or a guest of
 hers is still in the hall.
@@ -1355,6 +1380,192 @@ Body: [ErrorResponse](#schema-errorresponse).
 #### 422
 
 The JSON is the wrong shape, or a field fails a constraint that does not depend on existing rows.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="post-api-v1-me-identity-document"></a>POST `/api/v1/me/identity-document` — Upload own identity document
+
+`upload_my_identity_document`
+
+**Who.** resident. Bearer access token.
+
+Caller: resident. Multipart field `document`, form field `kind`
+(`aadhaar`, `student_id`, or `passport`), and optional `note` of at most
+200 characters. This route stays open when she has no document yet, so
+signup can finish. The hall reads the file header and ignores the
+client's content type. JPEG starts `FF D8 FF`, PNG starts
+`89 50 4E 47 0D 0A 1A 0A`, and PDF starts `%PDF-`. Anything else is 415.
+Maximum size is 2 MiB; a larger file is 413. An empty or truncated file
+is 422. Replacing an existing file returns 200. The first file returns
+201. The response is metadata only. The bytes are stored in
+`resident_identity_documents`. Lists do not join that table.
+
+A resident with no blob receives 403 `identity_document_required` on
+every other `/api/v1/me/` route. The allowlist is this upload and
+`GET /api/v1/me/identity-document`. Sign-in, refresh, logout,
+`GET /api/v1/auth/me`, change-password, onboard, and `/api/v1/devices`
+are not resident-scoped and stay available.
+
+**Request.** Required.
+
+Body: object.
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `document` | yes | binary | JPEG, PNG, or PDF, at most 2 MiB. The type is taken from the file header. |
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | no | string | at most 200 characters. |
+
+**Responses**
+
+#### 201
+
+The first identity document is stored. Metadata only.
+
+Body: [IdentityDocument](#schema-identitydocument).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | yes | string or null | at most 200 characters. |
+| `original_name` | yes | string | Display name. Path characters are removed. At most 255 characters. |
+| `content_type` | yes | `image/jpeg` or `image/png` or `application/pdf` |  |
+| `uploaded_at` | yes | string | UTC instant `YYYY-MM-DDTHH:MM:SSZ`. |
+| `uploaded_by` | yes | string | User id of the resident or the staff member who stored the file. |
+
+#### 200
+
+A later upload replaced the stored document. Metadata only.
+
+Body: [IdentityDocument](#schema-identitydocument).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | yes | string or null | at most 200 characters. |
+| `original_name` | yes | string | Display name. Path characters are removed. At most 255 characters. |
+| `content_type` | yes | `image/jpeg` or `image/png` or `application/pdf` |  |
+| `uploaded_at` | yes | string | UTC instant `YYYY-MM-DDTHH:MM:SSZ`. |
+| `uploaded_by` | yes | string | User id of the resident or the staff member who stored the file. |
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 413
+
+The file is larger than 2 MiB. Code `payload_too_large`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 415
+
+The file header is not JPEG, PNG, or PDF. Code `unsupported_media_type`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 422
+
+The file is missing, empty, or truncated, `kind` is not one of the
+three labels, or `note` is longer than 200 characters. Code
+`validation_error`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="get-api-v1-me-identity-document"></a>GET `/api/v1/me/identity-document` — Own identity document metadata
+
+`read_my_identity_document`
+
+**Who.** resident. Bearer access token.
+
+Caller: resident. Metadata only, no bytes. Stays open when no document
+is stored, and then returns 404 `not_found`. This is the other route on
+the `identity_document_required` allowlist.
+
+**Responses**
+
+#### 200
+
+Stored metadata.
+
+Body: [IdentityDocument](#schema-identitydocument).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | yes | string or null | at most 200 characters. |
+| `original_name` | yes | string | Display name. Path characters are removed. At most 255 characters. |
+| `content_type` | yes | `image/jpeg` or `image/png` or `application/pdf` |  |
+| `uploaded_at` | yes | string | UTC instant `YYYY-MM-DDTHH:MM:SSZ`. |
+| `uploaded_by` | yes | string | User id of the resident or the staff member who stored the file. |
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 404
+
+No identity document is stored. Code `not_found`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="get-api-v1-me-identity-document-file"></a>GET `/api/v1/me/identity-document/file` — Download own identity document
+
+`download_my_identity_document`
+
+**Who.** resident. Bearer access token.
+
+Caller: resident. Not on the allowlist: without a blob this is 403
+`identity_document_required`. With a blob, the response type is the
+sniffed type. `Cache-Control` is `private, no-store`.
+`X-Content-Type-Options` is `nosniff`. The download name is
+`identity-document-<user id>.<ext>`.
+
+**Responses**
+
+#### 200
+
+The identity document bytes.
+
+Body: binary.
+
+No fields.
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+No blob yet. Code `identity_document_required`. A non-resident
+receives `forbidden`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 404
+
+Metadata is missing for a stored blob. Code `not_found`.
 
 Body: [ErrorResponse](#schema-errorresponse).
 
@@ -2651,8 +2862,13 @@ Guest applications. Resident applies and edits under /api/v1/me/guest-stays. A c
 | GET | `/api/v1/me/guest-stays/{guest_stay_id}` | [Own guest stay](#get-api-v1-me-guest-stays-guest_stay_id) | resident, and only for a stay they host |
 | PATCH | `/api/v1/me/guest-stays/{guest_stay_id}` | [Edit own guest stay](#patch-api-v1-me-guest-stays-guest_stay_id) | resident, and only for a stay they host |
 | POST | `/api/v1/me/guest-stays/{guest_stay_id}/cancel` | [Cancel own guest application](#post-api-v1-me-guest-stays-guest_stay_id-cancel) | resident |
+| POST | `/api/v1/me/guest-stays/{guest_stay_id}/identity-document` | [Upload a guest identity document](#post-api-v1-me-guest-stays-guest_stay_id-identity-document) | the host |
+| GET | `/api/v1/me/guest-stays/{guest_stay_id}/identity-document` | [Own guest identity document](#get-api-v1-me-guest-stays-guest_stay_id-identity-document) | the host |
+| GET | `/api/v1/me/guest-stays/{guest_stay_id}/identity-document/file` | [Download own guest identity document](#get-api-v1-me-guest-stays-guest_stay_id-identity-document-file) | the host |
 | GET | `/api/v1/guest-stays` | [Guest stays](#get-api-v1-guest-stays) | warden or provost |
 | GET | `/api/v1/guest-stays/{guest_stay_id}` | [Guest stay for review](#get-api-v1-guest-stays-guest_stay_id) | warden or provost |
+| GET | `/api/v1/guest-stays/{guest_stay_id}/identity-document` | [Guest identity document for review](#get-api-v1-guest-stays-guest_stay_id-identity-document) | warden or provost |
+| GET | `/api/v1/guest-stays/{guest_stay_id}/identity-document/file` | [Download a guest identity document](#get-api-v1-guest-stays-guest_stay_id-identity-document-file) | warden or provost |
 | POST | `/api/v1/guest-stays/{guest_stay_id}/decision` | [Approve or reject a guest stay](#post-api-v1-guest-stays-guest_stay_id-decision) | warden or provost |
 | POST | `/api/v1/guest-stays/{guest_stay_id}/payment` | [Mark guest payment](#post-api-v1-guest-stays-guest_stay_id-payment) | warden or provost |
 | POST | `/api/v1/guest-stays/{guest_stay_id}/payment/evidence` | [Upload guest payment evidence](#post-api-v1-guest-stays-guest_stay_id-payment-evidence) | warden or provost |
@@ -2718,7 +2934,11 @@ Caller: resident. Start date must be at least `guest_min_lead_days`
 after today in Asia/Kolkata (by default, tomorrow or later). Inclusive
 days from start through end must be within `guest_max_inclusive_days`
 (by default, 7). Friday 18 September through Monday 21 September is 4 days.
-Payment is not taken here.
+Payment is not taken here. The stay is pending, and
+`guest_identity_provided` is false. Roommates and staff are not told
+until `POST /api/v1/me/guest-stays/{id}/identity-document` stores the
+guest's identity document. Until that file exists, a decision returns
+409 `identity_document_required`, and gate arrival does too.
 
 **Request.** Required.
 
@@ -2748,7 +2968,7 @@ Body: [GuestStayCreate](#schema-gueststaycreate).
 
 #### 201
 
-Guest stay is pending. Payment is unpaid.
+Guest stay is pending. Payment is unpaid. The guest identity document is not stored yet.
 
 Body: [GuestStay](#schema-gueststay).
 
@@ -2783,6 +3003,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_evidence_uploaded_at` | no | date-time or null | UTC instant when evidence was last uploaded. Empty when none. |
 | `payment_evidence_uploaded_by` | no | uuid or null | UUID of the warden or provost who uploaded the evidence. Empty when no evidence is stored. |
 | `created_at` | yes | date-time |  |
+| `guest_identity_provided` | yes | boolean | True when the host has stored the guest's identity document. Lists read this flag from the stay row and do not join the blob. |
 
 #### 401
 
@@ -2812,8 +3033,9 @@ Body: [ErrorResponse](#schema-errorresponse).
 Caller: resident.
 
 Stays where she is a current active roommate of the host, the stay is
-still `pending`, and she has not yet recorded a roommate decision.
-Newest first. Each item is a GuestStaySummary card, including the
+still `pending`, she has not yet recorded a roommate decision, and the
+host has stored the guest's identity document. A stay with no document
+is absent. Newest first. Each item is a GuestStaySummary card, including the
 host's name and room. Her own stays are absent. A stay leaves this
 list once she has decided, even while it is still pending on the
 provost.
@@ -2870,7 +3092,8 @@ already approved and no other current roommate is still required;
 roommate receives 403 `forbidden`. A missing stay receives 404
 `not_found`. A stay that is not pending receives 409 `not_pending`.
 The same roommate deciding again while the stay is still pending
-receives 409 `already_decided`.
+receives 409 `already_decided`. A pending stay with no guest identity
+document receives 409 `identity_document_required`.
 
 **Parameters**
 
@@ -2935,6 +3158,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_evidence_uploaded_at` | no | date-time or null | UTC instant when evidence was last uploaded. Empty when none. |
 | `payment_evidence_uploaded_by` | no | uuid or null | UUID of the warden or provost who uploaded the evidence. Empty when no evidence is stored. |
 | `created_at` | yes | date-time |  |
+| `guest_identity_provided` | yes | boolean | True when the host has stored the guest's identity document. Lists read this flag from the stay row and do not join the blob. |
 
 #### 401
 
@@ -3024,6 +3248,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_evidence_uploaded_at` | no | date-time or null | UTC instant when evidence was last uploaded. Empty when none. |
 | `payment_evidence_uploaded_by` | no | uuid or null | UUID of the warden or provost who uploaded the evidence. Empty when no evidence is stored. |
 | `created_at` | yes | date-time |  |
+| `guest_identity_provided` | yes | boolean | True when the host has stored the guest's identity document. Lists read this flag from the stay row and do not join the blob. |
 
 #### 401
 
@@ -3136,6 +3361,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_evidence_uploaded_at` | no | date-time or null | UTC instant when evidence was last uploaded. Empty when none. |
 | `payment_evidence_uploaded_by` | no | uuid or null | UUID of the warden or provost who uploaded the evidence. Empty when no evidence is stored. |
 | `created_at` | yes | date-time |  |
+| `guest_identity_provided` | yes | boolean | True when the host has stored the guest's identity document. Lists read this flag from the stay row and do not join the blob. |
 
 #### 401
 
@@ -3223,6 +3449,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_evidence_uploaded_at` | no | date-time or null | UTC instant when evidence was last uploaded. Empty when none. |
 | `payment_evidence_uploaded_by` | no | uuid or null | UUID of the warden or provost who uploaded the evidence. Empty when no evidence is stored. |
 | `created_at` | yes | date-time |  |
+| `guest_identity_provided` | yes | boolean | True when the host has stored the guest's identity document. Lists read this flag from the stay row and do not join the blob. |
 
 #### 401
 
@@ -3249,6 +3476,206 @@ The signed-in role cannot call this operation.
 Body: [ErrorResponse](#schema-errorresponse).
 
 
+### <a id="post-api-v1-me-guest-stays-guest_stay_id-identity-document"></a>POST `/api/v1/me/guest-stays/{guest_stay_id}/identity-document` — Upload a guest identity document
+
+`upload_guest_identity_document`
+
+**Who.** the host. Bearer access token.
+
+Caller: the host. Multipart field `document`, form field `kind`
+(`aadhaar`, `student_id`, or `passport`), and optional `note` of at most
+200 characters. The hall reads the file header and ignores the client's
+content type. JPEG, PNG, or PDF, at most 2 MiB. The first file returns
+201 and, while the stay is still pending, tells roommates and staff.
+A replacement returns 200 and does not tell them again. Allowed while
+the stay is pending or approved and the guest has not arrived.
+
+**Parameters**
+
+| Name | In | Required | Type | Notes |
+|---|---|---|---|---|
+| `guest_stay_id` | path | yes | uuid |  |
+
+**Request.** Required.
+
+Body: object.
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `document` | yes | binary |  |
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | no | string | at most 200 characters. |
+
+**Responses**
+
+#### 201
+
+The first guest identity document is stored. Metadata only.
+
+Body: [IdentityDocument](#schema-identitydocument).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | yes | string or null | at most 200 characters. |
+| `original_name` | yes | string | Display name. Path characters are removed. At most 255 characters. |
+| `content_type` | yes | `image/jpeg` or `image/png` or `application/pdf` |  |
+| `uploaded_at` | yes | string | UTC instant `YYYY-MM-DDTHH:MM:SSZ`. |
+| `uploaded_by` | yes | string | User id of the resident or the staff member who stored the file. |
+
+#### 200
+
+A later upload replaced the stored document. Metadata only.
+
+Body: [IdentityDocument](#schema-identitydocument).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | yes | string or null | at most 200 characters. |
+| `original_name` | yes | string | Display name. Path characters are removed. At most 255 characters. |
+| `content_type` | yes | `image/jpeg` or `image/png` or `application/pdf` |  |
+| `uploaded_at` | yes | string | UTC instant `YYYY-MM-DDTHH:MM:SSZ`. |
+| `uploaded_by` | yes | string | User id of the resident or the staff member who stored the file. |
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 404
+
+No record with that id is visible to the caller.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 409
+
+The stay is not pending or approved, or the guest has arrived. Code `not_editable`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 413
+
+The file is larger than 2 MiB. Code `payload_too_large`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 415
+
+The file header is not JPEG, PNG, or PDF. Code `unsupported_media_type`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 422
+
+The file, kind, or note is not acceptable. Code `validation_error`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="get-api-v1-me-guest-stays-guest_stay_id-identity-document"></a>GET `/api/v1/me/guest-stays/{guest_stay_id}/identity-document` — Own guest identity document
+
+`read_guest_identity_document`
+
+**Who.** the host. Bearer access token.
+
+Caller: the host. Metadata only. A roommate receives 404 `not_found`.
+No document returns 404 `not_found`.
+
+**Parameters**
+
+| Name | In | Required | Type | Notes |
+|---|---|---|---|---|
+| `guest_stay_id` | path | yes | uuid |  |
+
+**Responses**
+
+#### 200
+
+Stored metadata.
+
+Body: [IdentityDocument](#schema-identitydocument).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | yes | string or null | at most 200 characters. |
+| `original_name` | yes | string | Display name. Path characters are removed. At most 255 characters. |
+| `content_type` | yes | `image/jpeg` or `image/png` or `application/pdf` |  |
+| `uploaded_at` | yes | string | UTC instant `YYYY-MM-DDTHH:MM:SSZ`. |
+| `uploaded_by` | yes | string | User id of the resident or the staff member who stored the file. |
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 404
+
+No record with that id is visible to the caller.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="get-api-v1-me-guest-stays-guest_stay_id-identity-document-file"></a>GET `/api/v1/me/guest-stays/{guest_stay_id}/identity-document/file` — Download own guest identity document
+
+`download_guest_identity_document`
+
+**Who.** the host. Bearer access token.
+
+Caller: the host. `Cache-Control: private, no-store`. The download name
+is `guest-identity-<stay id>.<ext>`.
+
+**Parameters**
+
+| Name | In | Required | Type | Notes |
+|---|---|---|---|---|
+| `guest_stay_id` | path | yes | uuid |  |
+
+**Responses**
+
+#### 200
+
+The stored file.
+
+Body: binary.
+
+No fields.
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 404
+
+No record with that id is visible to the caller.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
 ### <a id="get-api-v1-guest-stays"></a>GET `/api/v1/guest-stays` — Guest stays
 
 `list_guest_stays`
@@ -3264,7 +3691,8 @@ Pass `include_terminal=true` to include those rows. An explicit
 without needing `include_terminal`. `q` matches the guest's name, the
 host's name, or the host's room label. `block_id` is the block of the
 host's current room. Each item is a GuestStaySummary card; open GET by
-id for the full GuestStay.
+id for the full GuestStay. `bucket=pending` omits a stay until the
+host has stored the guest's identity document.
 
 **Parameters**
 
@@ -3358,6 +3786,103 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_evidence_uploaded_at` | no | date-time or null | UTC instant when evidence was last uploaded. Empty when none. |
 | `payment_evidence_uploaded_by` | no | uuid or null | UUID of the warden or provost who uploaded the evidence. Empty when no evidence is stored. |
 | `created_at` | yes | date-time |  |
+| `guest_identity_provided` | yes | boolean | True when the host has stored the guest's identity document. Lists read this flag from the stay row and do not join the blob. |
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 404
+
+No record with that id is visible to the caller.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="get-api-v1-guest-stays-guest_stay_id-identity-document"></a>GET `/api/v1/guest-stays/{guest_stay_id}/identity-document` — Guest identity document for review
+
+`read_guest_stay_identity`
+
+**Who.** warden or provost. Bearer access token.
+
+Caller: warden or provost. Metadata only. Gate staff receive 403
+`forbidden`. No document returns 404 `not_found`.
+
+**Parameters**
+
+| Name | In | Required | Type | Notes |
+|---|---|---|---|---|
+| `guest_stay_id` | path | yes | uuid |  |
+
+**Responses**
+
+#### 200
+
+Stored metadata.
+
+Body: [IdentityDocument](#schema-identitydocument).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | yes | string or null | at most 200 characters. |
+| `original_name` | yes | string | Display name. Path characters are removed. At most 255 characters. |
+| `content_type` | yes | `image/jpeg` or `image/png` or `application/pdf` |  |
+| `uploaded_at` | yes | string | UTC instant `YYYY-MM-DDTHH:MM:SSZ`. |
+| `uploaded_by` | yes | string | User id of the resident or the staff member who stored the file. |
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 404
+
+No record with that id is visible to the caller.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="get-api-v1-guest-stays-guest_stay_id-identity-document-file"></a>GET `/api/v1/guest-stays/{guest_stay_id}/identity-document/file` — Download a guest identity document
+
+`download_guest_stay_identity`
+
+**Who.** warden or provost. Bearer access token.
+
+Caller: warden or provost. `Cache-Control: private, no-store`. The
+download name is `guest-identity-<stay id>.<ext>`. Gate staff receive
+403 `forbidden`.
+
+**Parameters**
+
+| Name | In | Required | Type | Notes |
+|---|---|---|---|---|
+| `guest_stay_id` | path | yes | uuid |  |
+
+**Responses**
+
+#### 200
+
+The stored file.
+
+Body: binary.
+
+No fields.
 
 #### 401
 
@@ -3400,7 +3925,8 @@ roommate is still required, the response is 200 and `status` stays
 the stay is approved until `status` is `approved`. A no sets
 `rejected` at once. Approval does not mark payment and does not clear
 or set arrival. The same person deciding again, while the stay is
-still pending, returns 409 `already_decided`.
+still pending, returns 409 `already_decided`. A pending stay with no
+guest identity document returns 409 `identity_document_required`.
 
 **Parameters**
 
@@ -3456,6 +3982,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_evidence_uploaded_at` | no | date-time or null | UTC instant when evidence was last uploaded. Empty when none. |
 | `payment_evidence_uploaded_by` | no | uuid or null | UUID of the warden or provost who uploaded the evidence. Empty when no evidence is stored. |
 | `created_at` | yes | date-time |  |
+| `guest_identity_provided` | yes | boolean | True when the host has stored the guest's identity document. Lists read this flag from the stay row and do not join the blob. |
 
 #### 401
 
@@ -3561,6 +4088,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_evidence_uploaded_at` | no | date-time or null | UTC instant when evidence was last uploaded. Empty when none. |
 | `payment_evidence_uploaded_by` | no | uuid or null | UUID of the warden or provost who uploaded the evidence. Empty when no evidence is stored. |
 | `created_at` | yes | date-time |  |
+| `guest_identity_provided` | yes | boolean | True when the host has stored the guest's identity document. Lists read this flag from the stay row and do not join the blob. |
 
 #### 401
 
@@ -3658,6 +4186,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_evidence_uploaded_at` | no | date-time or null | UTC instant when evidence was last uploaded. Empty when none. |
 | `payment_evidence_uploaded_by` | no | uuid or null | UUID of the warden or provost who uploaded the evidence. Empty when no evidence is stored. |
 | `created_at` | yes | date-time |  |
+| `guest_identity_provided` | yes | boolean | True when the host has stored the guest's identity document. Lists read this flag from the stay row and do not join the blob. |
 
 #### 401
 
@@ -3802,6 +4331,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_evidence_uploaded_at` | no | date-time or null | UTC instant when evidence was last uploaded. Empty when none. |
 | `payment_evidence_uploaded_by` | no | uuid or null | UUID of the warden or provost who uploaded the evidence. Empty when no evidence is stored. |
 | `created_at` | yes | date-time |  |
+| `guest_identity_provided` | yes | boolean | True when the host has stored the guest's identity document. Lists read this flag from the stay row and do not join the blob. |
 
 #### 401
 
@@ -4286,7 +4816,9 @@ Body: [ErrorResponse](#schema-errorresponse).
 **Who.** gate, warden, or provost. Bearer access token.
 
 Caller: gate, warden, or provost. The stay must be approved, paid, not
-yet arrived, and today's hall date must fall within the stay. Guests are
+yet arrived, and today's hall date must fall within the stay. The guest
+identity document must already be stored; otherwise the call returns
+409 `identity_document_required`. Guests are
 not scanned. Empty POST body; no client-supplied time.
 `arrival_time` equals `recorded_at` (same server clock tick).
 
@@ -4349,7 +4881,7 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 #### 409
 
-`guest_not_expected` or `payment_required`.
+`guest_not_expected`, `payment_required`, or `identity_document_required`.
 
 Body: [ErrorResponse](#schema-errorresponse).
 
@@ -4985,9 +5517,10 @@ Any signed-in account (resident, gate, warden, provost). Stores the
 Expo push token for the caller. Idempotent: the same token again is
 204. A token held by another account moves to the caller, because
 the phone changed hands. Push goes to residents (decisions on her
-requests, and when she is late) and to wardens and the provost (new
-permission or guest-stay requests, and a resident becoming late).
-Gate accounts may register and receive nothing today.
+requests, and when she is late), to wardens (a new permission
+request), and to wardens and the provost (a new guest-stay request,
+and a resident becoming late). Gate accounts may register and receive
+nothing today.
 
 **Request.** Required.
 
@@ -5076,15 +5609,20 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 ## <a id="tag-hall-office"></a>Hall office
 
-Warden or provost for residents, staff, rooms, destinations, export, SMS log, and audit. Hall settings and notification templates stay with the provost.
+Warden or provost for residents, staff, rooms, destinations, export, SMS log, audit, and a resident's identity document. Hall settings and notification templates stay with the provost. Gate staff cannot read the identity document.
 
 | Method | Path | Purpose | Who |
 |---|---|---|---|
 | GET | `/api/v1/admin/residents` | [List resident accounts](#get-api-v1-admin-residents) | warden or provost |
 | POST | `/api/v1/admin/residents` | [Create a resident](#post-api-v1-admin-residents) | warden or provost |
+| POST | `/api/v1/admin/residents/offboard` | [Offboard residents](#post-api-v1-admin-residents-offboard) | provost |
 | GET | `/api/v1/admin/residents/{resident_id}` | [Resident account](#get-api-v1-admin-residents-resident_id) | warden or provost |
 | PATCH | `/api/v1/admin/residents/{resident_id}` | [Update a resident](#patch-api-v1-admin-residents-resident_id) | warden or provost |
 | POST | `/api/v1/admin/residents/{resident_id}/hall-pass/reissue` | [Reissue a hall pass](#post-api-v1-admin-residents-resident_id-hall-pass-reissue) | warden or provost |
+| POST | `/api/v1/admin/residents/{resident_id}/offboard` | [Offboard a resident](#post-api-v1-admin-residents-resident_id-offboard) | provost |
+| POST | `/api/v1/admin/residents/{resident_id}/identity-document` | [Upload a resident identity document](#post-api-v1-admin-residents-resident_id-identity-document) | warden or provost |
+| GET | `/api/v1/admin/residents/{resident_id}/identity-document` | [Resident identity document metadata](#get-api-v1-admin-residents-resident_id-identity-document) | warden or provost |
+| GET | `/api/v1/admin/residents/{resident_id}/identity-document/file` | [Download a resident identity document](#get-api-v1-admin-residents-resident_id-identity-document-file) | warden or provost |
 | GET | `/api/v1/admin/staff` | [List staff accounts](#get-api-v1-admin-staff) | warden or provost |
 | POST | `/api/v1/admin/staff` | [Create a staff account](#post-api-v1-admin-staff) | warden or provost |
 | PATCH | `/api/v1/admin/staff/{user_id}` | [Update a staff account](#patch-api-v1-admin-staff-user_id) | warden or provost |
@@ -5104,6 +5642,7 @@ Warden or provost for residents, staff, rooms, destinations, export, SMS log, an
 | PATCH | `/api/v1/admin/notifications` | [Update hall notification settings](#patch-api-v1-admin-notifications) | provost only (same gate as hall settings) |
 | GET | `/api/v1/admin/register/export` | [Export the register](#get-api-v1-admin-register-export) | warden or provost |
 | GET | `/api/v1/admin/sms` | [SMS log](#get-api-v1-admin-sms) | warden or provost |
+| POST | `/api/v1/admin/sms/guest-digest` | [Send the guest-approval digest](#post-api-v1-admin-sms-guest-digest) | provost, or `Authorization: Bearer` set to `SMS_DIGEST_TOKEN` |
 | GET | `/api/v1/admin/audit/export` | [Export the audit log](#get-api-v1-admin-audit-export) | warden or provost |
 | GET | `/api/v1/admin/audit` | [Audit log](#get-api-v1-admin-audit) | warden or provost |
 
@@ -5207,6 +5746,60 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 Enrolment number already in use. Code `duplicate_username`.
 That room is not in use. Code `room_inactive`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 422
+
+The JSON is the wrong shape, or a field fails a constraint that does not depend on existing rows.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="post-api-v1-admin-residents-offboard"></a>POST `/api/v1/admin/residents/offboard` — Offboard residents
+
+`admin_offboard_residents`
+
+**Who.** provost. Bearer access token.
+
+Caller: provost. Ends residency for each id, in order, at most 100.
+Each resident reaches the same end state as deleting her own account.
+The room is freed, sessions end, and the enrolment can be used again.
+Outings, permissions, guest stays, and guardian messages already kept stay.
+A resident who is outside, or who still has a guest in the hall, is
+refused, and the others still leave. An unknown id is refused. A
+resident who has already left is ok again, and that does not write
+another audit row. A warden receives 403.
+
+**Request.** Required.
+
+Body: [OffboardRequest](#schema-offboardrequest).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `resident_ids` | yes | list of string | Resident ids, at most 100, in the order to offboard. |
+
+**Responses**
+
+#### 200
+
+One result per id, in the same order.
+
+Body: [OffboardBatch](#schema-offboardbatch).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `results` | yes | list of [OffboardOk](#schema-offboardok) or [OffboardRefused](#schema-offboardrefused) |  |
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
 
 Body: [ErrorResponse](#schema-errorresponse).
 
@@ -5403,6 +5996,255 @@ Body: [ErrorResponse](#schema-errorresponse).
 #### 404
 
 No record with that id is visible to the caller.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="post-api-v1-admin-residents-resident_id-offboard"></a>POST `/api/v1/admin/residents/{resident_id}/offboard` — Offboard a resident
+
+`admin_offboard_resident`
+
+**Who.** provost. Bearer access token.
+
+Caller: provost. Frees her room and revokes access, matching account
+deletion. Refused while she is outside or a guest of hers is still
+in the hall. History stays. Calling this again after she has left
+returns ok and does not write another audit row.
+
+**Parameters**
+
+| Name | In | Required | Type | Notes |
+|---|---|---|---|---|
+| `resident_id` | path | yes | uuid |  |
+
+**Responses**
+
+#### 200
+
+She has left, or she had already left.
+
+Body: [OffboardOk](#schema-offboardok).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `id` | yes | string |  |
+| `outcome` | yes | `ok` |  |
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 404
+
+No record with that id is visible to the caller.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 409
+
+She is outside, or a guest of hers is still in the hall.
+Code `account_in_use`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="post-api-v1-admin-residents-resident_id-identity-document"></a>POST `/api/v1/admin/residents/{resident_id}/identity-document` — Upload a resident identity document
+
+`upload_resident_identity_document`
+
+**Who.** warden or provost. Bearer access token.
+
+Caller: warden or provost. Same multipart as the resident upload
+(`document`, `kind`, optional `note`). Used after office create, which
+does not store a file. Upsert. 201 the first time, 200 when replacing.
+Metadata only. Gate staff receive 403 `forbidden`.
+
+**Parameters**
+
+| Name | In | Required | Type | Notes |
+|---|---|---|---|---|
+| `resident_id` | path | yes | uuid |  |
+
+**Request.** Required.
+
+Body: object.
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `document` | yes | binary |  |
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | no | string | at most 200 characters. |
+
+**Responses**
+
+#### 201
+
+The first identity document is stored. Metadata only.
+
+Body: [IdentityDocument](#schema-identitydocument).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | yes | string or null | at most 200 characters. |
+| `original_name` | yes | string | Display name. Path characters are removed. At most 255 characters. |
+| `content_type` | yes | `image/jpeg` or `image/png` or `application/pdf` |  |
+| `uploaded_at` | yes | string | UTC instant `YYYY-MM-DDTHH:MM:SSZ`. |
+| `uploaded_by` | yes | string | User id of the resident or the staff member who stored the file. |
+
+#### 200
+
+A later upload replaced the stored document. Metadata only.
+
+Body: [IdentityDocument](#schema-identitydocument).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | yes | string or null | at most 200 characters. |
+| `original_name` | yes | string | Display name. Path characters are removed. At most 255 characters. |
+| `content_type` | yes | `image/jpeg` or `image/png` or `application/pdf` |  |
+| `uploaded_at` | yes | string | UTC instant `YYYY-MM-DDTHH:MM:SSZ`. |
+| `uploaded_by` | yes | string | User id of the resident or the staff member who stored the file. |
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 404
+
+No record with that id is visible to the caller.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 413
+
+The file is larger than 2 MiB. Code `payload_too_large`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 415
+
+The file header is not JPEG, PNG, or PDF. Code `unsupported_media_type`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 422
+
+The JSON is the wrong shape, or a field fails a constraint that does not depend on existing rows.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="get-api-v1-admin-residents-resident_id-identity-document"></a>GET `/api/v1/admin/residents/{resident_id}/identity-document` — Resident identity document metadata
+
+`read_resident_identity_document`
+
+**Who.** warden or provost. Bearer access token.
+
+Caller: warden or provost. Metadata only. 404 when no document is stored.
+Gate staff receive 403 `forbidden`.
+
+**Parameters**
+
+| Name | In | Required | Type | Notes |
+|---|---|---|---|---|
+| `resident_id` | path | yes | uuid |  |
+
+**Responses**
+
+#### 200
+
+Stored metadata.
+
+Body: [IdentityDocument](#schema-identitydocument).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | yes | string or null | at most 200 characters. |
+| `original_name` | yes | string | Display name. Path characters are removed. At most 255 characters. |
+| `content_type` | yes | `image/jpeg` or `image/png` or `application/pdf` |  |
+| `uploaded_at` | yes | string | UTC instant `YYYY-MM-DDTHH:MM:SSZ`. |
+| `uploaded_by` | yes | string | User id of the resident or the staff member who stored the file. |
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 404
+
+No resident, or no identity document. Code `not_found`.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="get-api-v1-admin-residents-resident_id-identity-document-file"></a>GET `/api/v1/admin/residents/{resident_id}/identity-document/file` — Download a resident identity document
+
+`download_resident_identity_document`
+
+**Who.** warden or provost. Bearer access token.
+
+Caller: warden or provost. The response type is the sniffed type.
+`Cache-Control` is `private, no-store`. `X-Content-Type-Options` is
+`nosniff`. The download name is `identity-document-<user id>.<ext>`.
+Gate staff receive 403 `forbidden`.
+
+**Parameters**
+
+| Name | In | Required | Type | Notes |
+|---|---|---|---|---|
+| `resident_id` | path | yes | uuid |  |
+
+**Responses**
+
+#### 200
+
+The identity document bytes.
+
+Body: binary.
+
+No fields.
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 404
+
+No resident, or no identity document. Code `not_found`.
 
 Body: [ErrorResponse](#schema-errorresponse).
 
@@ -6272,9 +7114,10 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 **Who.** provost only (same gate as hall settings). Bearer access token.
 
-Caller: provost only (same gate as hall settings). Returns the late and
-return SMS templates used for guardian notices. Placeholders are listed
-on `HallNotifications`.
+Caller: provost only (same gate as hall settings). Returns guardian SMS
+templates, the academic-year start, office digest phones, and the digest
+hour. Placeholders are listed on `HallNotifications`. These fields are
+not on hall settings.
 
 **Responses**
 
@@ -6288,6 +7131,12 @@ Body: [HallNotifications](#schema-hallnotifications).
 |---|---|---|---|
 | `late_sms_template` | yes | string | Placeholders: {resident_name}, {room}, {expected_return_local}, {hall_name}. |
 | `return_sms_template` | yes | string | Placeholders: {resident_name}, {room}, {returned_at_local}, {hall_name}. |
+| `third_late_sms_template` | yes | string | Placeholders: {resident_name}, {room}, {late_count}, {academic_year}, {hall_name}. |
+| `permission_approved_sms_template` | yes | string | Placeholders: {resident_name}, {room}, {permission_type}, {leave_local}, {return_local}, {hall_name}. |
+| `guest_digest_sms_template` | yes | string | Placeholders: {hall_name}, {hall_date}, {count}, {lines}. |
+| `academic_year_start` | yes | string | Month and day the academic year opens, hall local. Default 1 July. pattern `^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$`. |
+| `office_sms_phones` | yes | list of string | E.164 numbers for the guest digest. Empty means the digest sends nothing. |
+| `guest_digest_hour` | yes | integer | Hall-local hour a later job should call the digest. The route itself does not check it. Default 20. 0–23. |
 
 #### 401
 
@@ -6320,6 +7169,12 @@ Body: [HallNotificationsUpdate](#schema-hallnotificationsupdate).
 |---|---|---|---|
 | `late_sms_template` | no | string | at least 1 characters. |
 | `return_sms_template` | no | string | at least 1 characters. |
+| `third_late_sms_template` | no | string | at least 1 characters. |
+| `permission_approved_sms_template` | no | string | at least 1 characters. |
+| `guest_digest_sms_template` | no | string | at least 1 characters. |
+| `academic_year_start` | no | string | pattern `^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$`. |
+| `office_sms_phones` | no | list of string |  |
+| `guest_digest_hour` | no | integer | 0–23. |
 
 **Responses**
 
@@ -6333,6 +7188,12 @@ Body: [HallNotifications](#schema-hallnotifications).
 |---|---|---|---|
 | `late_sms_template` | yes | string | Placeholders: {resident_name}, {room}, {expected_return_local}, {hall_name}. |
 | `return_sms_template` | yes | string | Placeholders: {resident_name}, {room}, {returned_at_local}, {hall_name}. |
+| `third_late_sms_template` | yes | string | Placeholders: {resident_name}, {room}, {late_count}, {academic_year}, {hall_name}. |
+| `permission_approved_sms_template` | yes | string | Placeholders: {resident_name}, {room}, {permission_type}, {leave_local}, {return_local}, {hall_name}. |
+| `guest_digest_sms_template` | yes | string | Placeholders: {hall_name}, {hall_date}, {count}, {lines}. |
+| `academic_year_start` | yes | string | Month and day the academic year opens, hall local. Default 1 July. pattern `^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$`. |
+| `office_sms_phones` | yes | list of string | E.164 numbers for the guest digest. Empty means the digest sends nothing. |
+| `guest_digest_hour` | yes | integer | Hall-local hour a later job should call the digest. The route itself does not check it. Default 20. 0–23. |
 
 #### 401
 
@@ -6404,16 +7265,18 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 **Who.** warden or provost. Bearer access token.
 
-Caller: warden or provost. Newest first. Each row is a late notice or a return notice
-sent to the guardian phone. Optional `q` matches resident name, phone, or
-body. Optional `notice_type`, `status`, and hall-day `from`/`to`.
+Caller: warden or provost. Newest first. A row is a late notice, a return
+notice, a third-late notice, a permission-approval notice, or a guest
+digest. A digest row has no resident and no outing. Optional `q` matches
+resident name, phone, or body. Optional `notice_type`, `status`, and
+hall-day `from`/`to`.
 
 **Parameters**
 
 | Name | In | Required | Type | Notes |
 |---|---|---|---|---|
 | `q` | query | no | string | at most 80 characters. |
-| `notice_type` | query | no | `late_notice` or `return_notice` |  |
+| `notice_type` | query | no | `late_notice` or `return_notice` or `third_late` or `permission_approved` or `guest_digest` |  |
 | `status` | query | no | `sent` or `failed` |  |
 | `from` | query | no | date |  |
 | `to` | query | no | date |  |
@@ -6434,6 +7297,57 @@ Body: [SmsPage](#schema-smspage).
 | `limit` | yes | integer |  |
 | `offset` | yes | integer |  |
 | `items` | yes | list of [SmsMessage](#schema-smsmessage) |  |
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 403
+
+The signed-in role cannot call this operation.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+
+### <a id="post-api-v1-admin-sms-guest-digest"></a>POST `/api/v1/admin/sms/guest-digest` — Send the guest-approval digest
+
+`post_guest_digest`
+
+**Who.** provost, or `Authorization: Bearer` set to `SMS_DIGEST_TOKEN`. Bearer access token.
+
+Caller: provost, or `Authorization: Bearer` set to `SMS_DIGEST_TOKEN`
+when that secret is configured. Records one mock SMS to each office
+phone for guest stays that became approved (or later departed) after
+the last successful digest, or since the start of the hall day when
+none has succeeded. A second call on the same hall date does nothing.
+No office phones, or no stays in that window, returns 204 and records
+nothing. The body is at most 480 characters. When the lines do not fit
+it ends with `+N more in app`. `guest_digest_hour` is the clock a later
+job should use. This route does not check the hour, and Fly cron is
+not enabled.
+
+**Responses**
+
+#### 200
+
+Digest recorded for this hall date.
+
+Body: [GuestDigestResult](#schema-guestdigestresult).
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `hall_date` | yes | date | Hall calendar date the digest covers. |
+| `stay_count` | yes | integer | minimum 1. |
+| `message_count` | yes | integer | One recorded SMS per office phone. minimum 1. |
+| `truncated` | yes | boolean | True when the body dropped lines and ends with +N more in app. |
+
+#### 204
+
+Nothing new to send.
+
+No body.
 
 #### 401
 
@@ -6579,7 +7493,7 @@ Each JSON object used above. An operation section already shows the fields for i
 
 | Field | Required | Type | Notes |
 |---|---|---|---|
-| `code` | yes | string | Stable machine code. Known codes: `unauthenticated`, `rate_limited`, `not_ready`, `forbidden`, `not_found`, `validation_error`, `duplicate_username`, `duplicate_block`, `duplicate_room`, `duplicate_destination`, `room_in_use`, `room_inactive`, `other_exists`, `already_outside`, `return_already_planned`, `open_outing_exists`, `outside_ordinary_hours`, `permission_required`, `no_outing_planned`, `permission_not_yet_valid`, `outing_not_yet_open`, `permission_overlap`, `duplicate_scan`, `resident_suspended`, `unknown_hall_pass`, `not_pending`, `already_decided`, `permission_in_use`, `not_cancellable`, `not_editable`, `guest_not_expected`, `guest_not_in_hall`, `payment_required`, `payment_locked`, `account_in_use`. |
+| `code` | yes | string | Stable machine code. Known codes: `unauthenticated`, `rate_limited`, `not_ready`, `forbidden`, `not_found`, `validation_error`, `duplicate_username`, `duplicate_block`, `duplicate_room`, `duplicate_destination`, `room_in_use`, `room_inactive`, `other_exists`, `already_outside`, `return_already_planned`, `open_outing_exists`, `outside_ordinary_hours`, `permission_required`, `no_outing_planned`, `permission_not_yet_valid`, `outing_not_yet_open`, `permission_overlap`, `duplicate_scan`, `resident_suspended`, `unknown_hall_pass`, `not_pending`, `already_decided`, `permission_in_use`, `not_cancellable`, `not_editable`, `guest_not_expected`, `guest_not_in_hall`, `payment_required`, `payment_locked`, `account_in_use`, `identity_document_required`. |
 | `message` | yes | string | Sentence the phone can show. Not a stack trace. |
 | `request_id` | no | string | The X-Request-ID echoed on this response. Always present. The same value is on the response header. |
 | `details` | no | object |  |
@@ -6604,6 +7518,17 @@ Each JSON object used above. An operation section already shows the fields for i
 | Field | Required | Type | Notes |
 |---|---|---|---|
 | `refresh_token` | yes | string |  |
+
+### <a id="schema-identitydocument"></a>IdentityDocument
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `kind` | yes | `aadhaar` or `student_id` or `passport` |  |
+| `note` | yes | string or null | at most 200 characters. |
+| `original_name` | yes | string | Display name. Path characters are removed. At most 255 characters. |
+| `content_type` | yes | `image/jpeg` or `image/png` or `application/pdf` |  |
+| `uploaded_at` | yes | string | UTC instant `YYYY-MM-DDTHH:MM:SSZ`. |
+| `uploaded_by` | yes | string | User id of the resident or the staff member who stored the file. |
 
 ### <a id="schema-deleteaccountrequest"></a>DeleteAccountRequest
 
@@ -7257,6 +8182,7 @@ and that party has not yet approved.
 | `payment_evidence_uploaded_at` | no | date-time or null | UTC instant when evidence was last uploaded. Empty when none. |
 | `payment_evidence_uploaded_by` | no | uuid or null | UUID of the warden or provost who uploaded the evidence. Empty when no evidence is stored. |
 | `created_at` | yes | date-time |  |
+| `guest_identity_provided` | yes | boolean | True when the host has stored the guest's identity document. Lists read this flag from the stay row and do not join the blob. |
 
 ### <a id="schema-gueststaysummary"></a>GuestStaySummary
 
@@ -7275,6 +8201,7 @@ arrival/departure instants) is on GuestStay via GET by id.
 | `status` | yes | `pending` or `approved` or `rejected` or `cancelled` or `departed` |  |
 | `payment_status` | yes | `unpaid` or `paid` |  |
 | `bucket` | yes | `pending` or `upcoming` or `expected` or `not_expected` or `in_hall` or `should_have_left` or `departed` or `rejected` or `cancelled` |  |
+| `guest_identity_provided` | yes | boolean | True when the host has stored the guest's identity document. The card does not include the file, the note, or the label. |
 
 ### <a id="schema-gueststaypage"></a>GuestStayPage
 
@@ -7595,6 +8522,34 @@ One of: `not_due`, `sent`, `failed`.
 | `account` | yes | [ResidentAccount](#schema-residentaccount) |  |
 | `hall_pass` | yes | [HallPass](#schema-hallpass) |  |
 
+### <a id="schema-offboardrequest"></a>OffboardRequest
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `resident_ids` | yes | list of string | Resident ids, at most 100, in the order to offboard. |
+
+### <a id="schema-offboardok"></a>OffboardOk
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `id` | yes | string |  |
+| `outcome` | yes | `ok` |  |
+
+### <a id="schema-offboardrefused"></a>OffboardRefused
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `id` | yes | string |  |
+| `outcome` | yes | `refused` |  |
+| `code` | yes | `account_in_use` or `not_found` |  |
+| `message` | yes | string |  |
+
+### <a id="schema-offboardbatch"></a>OffboardBatch
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `results` | yes | list of [OffboardOk](#schema-offboardok) or [OffboardRefused](#schema-offboardrefused) |  |
+
 ### <a id="schema-residentupdate"></a>ResidentUpdate
 
 Contact, room, and status only. `full_name`, `enrolment_number`, and
@@ -7757,6 +8712,12 @@ Contact, room, and status only. `full_name`, `enrolment_number`, and
 |---|---|---|---|
 | `late_sms_template` | yes | string | Placeholders: {resident_name}, {room}, {expected_return_local}, {hall_name}. |
 | `return_sms_template` | yes | string | Placeholders: {resident_name}, {room}, {returned_at_local}, {hall_name}. |
+| `third_late_sms_template` | yes | string | Placeholders: {resident_name}, {room}, {late_count}, {academic_year}, {hall_name}. |
+| `permission_approved_sms_template` | yes | string | Placeholders: {resident_name}, {room}, {permission_type}, {leave_local}, {return_local}, {hall_name}. |
+| `guest_digest_sms_template` | yes | string | Placeholders: {hall_name}, {hall_date}, {count}, {lines}. |
+| `academic_year_start` | yes | string | Month and day the academic year opens, hall local. Default 1 July. pattern `^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$`. |
+| `office_sms_phones` | yes | list of string | E.164 numbers for the guest digest. Empty means the digest sends nothing. |
+| `guest_digest_hour` | yes | integer | Hall-local hour a later job should call the digest. The route itself does not check it. Default 20. 0–23. |
 
 ### <a id="schema-hallnotificationsupdate"></a>HallNotificationsUpdate
 
@@ -7764,18 +8725,34 @@ Contact, room, and status only. `full_name`, `enrolment_number`, and
 |---|---|---|---|
 | `late_sms_template` | no | string | at least 1 characters. |
 | `return_sms_template` | no | string | at least 1 characters. |
+| `third_late_sms_template` | no | string | at least 1 characters. |
+| `permission_approved_sms_template` | no | string | at least 1 characters. |
+| `guest_digest_sms_template` | no | string | at least 1 characters. |
+| `academic_year_start` | no | string | pattern `^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$`. |
+| `office_sms_phones` | no | list of string |  |
+| `guest_digest_hour` | no | integer | 0–23. |
+
+### <a id="schema-guestdigestresult"></a>GuestDigestResult
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `hall_date` | yes | date | Hall calendar date the digest covers. |
+| `stay_count` | yes | integer | minimum 1. |
+| `message_count` | yes | integer | One recorded SMS per office phone. minimum 1. |
+| `truncated` | yes | boolean | True when the body dropped lines and ends with +N more in app. |
 
 ### <a id="schema-smsmessage"></a>SmsMessage
 
 Provost SMS log row. Transport vendor is not part of the public contract.
+A guest digest has no outing and no resident.
 
 | Field | Required | Type | Notes |
 |---|---|---|---|
 | `id` | yes | uuid |  |
-| `outing_id` | yes | uuid |  |
-| `resident_id` | yes | uuid |  |
-| `resident_name` | no | string |  |
-| `notice_type` | yes | `late_notice` or `return_notice` | Late notice, or return notice. |
+| `outing_id` | yes | uuid or null |  |
+| `resident_id` | yes | uuid or null |  |
+| `resident_name` | no | string or null |  |
+| `notice_type` | yes | `late_notice` or `return_notice` or `third_late` or `permission_approved` or `guest_digest` | Late notice, return notice, third late in the academic year, approved permission, or guest digest. |
 | `recipient_phone` | yes | string | Guardian phone copied at send time. Country code required. pattern `^\+[1-9][0-9]{7,14}$`. |
 | `body` | yes | string | Filled message. Times are described for display as 12-hour; this body is the text that was sent. |
 | `status` | yes | `sent` or `failed` |  |

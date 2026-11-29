@@ -291,15 +291,15 @@ def store_register_day(path: Path) -> None:
         connection.execute(
             """
             INSERT INTO guardian_messages (
-              id, outing_id, resident_id, notice_type, recipient_phone, body,
+              id, outing_id, resident_id, notice_type, dedupe_key, recipient_phone, body,
               driver, status, provider_reference, error, created_at
             ) VALUES (
-              'aa100000-0000-4000-8000-000000000001', ?, ?, 'late_notice',
+              'aa100000-0000-4000-8000-000000000001', ?, ?, 'late_notice', 'late:' || ?,
               '+919876543212', 'Late notice for Zara.', 'mock', 'sent', 'mock-1', NULL,
               '2026-09-30T12:31:00Z'
             )
             """,
-            (ZARA_OUTING, ZARA_ID),
+            (ZARA_OUTING, ZARA_ID, ZARA_OUTING),
         )
         permissions = (
             (

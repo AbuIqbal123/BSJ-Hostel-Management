@@ -1,0 +1,7 @@
+$kind: http-request
+method: POST
+url: '{{baseUrl}}/api/v1/admin/residents/{{residentId}}/offboard'
+order: 6000
+description: |-
+  Caller: provost. Ends residency the same way as self-delete. Frees the room.
+  Refused while she is outside or a guest of hers is still in the hall.

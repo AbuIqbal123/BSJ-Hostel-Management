@@ -1,0 +1,6 @@
+$kind: http-request
+method: GET
+url: '{{baseUrl}}/api/v1/me/guest-stays/{{guestStayId}}/identity-document/file'
+order: 3000
+description: |-
+  Caller: the host. The file bytes. Cache-Control is private, no-store.

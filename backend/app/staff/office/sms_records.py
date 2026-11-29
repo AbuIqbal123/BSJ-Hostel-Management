@@ -9,7 +9,13 @@ from typing import Literal
 from app.shared.inbox import hall_day_bounds
 from app.shared.like import like_contains
 
-NoticeType = Literal["late_notice", "return_notice"]
+NoticeType = Literal[
+    "late_notice",
+    "return_notice",
+    "third_late",
+    "permission_approved",
+    "guest_digest",
+]
 SmsStatus = Literal["sent", "failed"]
 
 
@@ -56,7 +62,7 @@ def list_sms_rows(
         f"""
         SELECT COUNT(*) AS n
         FROM guardian_messages
-        JOIN users ON users.id = guardian_messages.resident_id
+        LEFT JOIN users ON users.id = guardian_messages.resident_id
         {where}
         """,
         params,
@@ -74,7 +80,7 @@ def list_sms_rows(
           guardian_messages.status,
           guardian_messages.created_at
         FROM guardian_messages
-        JOIN users ON users.id = guardian_messages.resident_id
+        LEFT JOIN users ON users.id = guardian_messages.resident_id
         {where}
         ORDER BY guardian_messages.created_at DESC, guardian_messages.id DESC
         LIMIT ? OFFSET ?

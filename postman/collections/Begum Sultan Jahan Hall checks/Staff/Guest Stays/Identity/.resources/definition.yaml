@@ -1,0 +1,5 @@
+$kind: collection
+name: Identity
+order: 2500
+description: |-
+  A warden or the provost reads the guest identity document.

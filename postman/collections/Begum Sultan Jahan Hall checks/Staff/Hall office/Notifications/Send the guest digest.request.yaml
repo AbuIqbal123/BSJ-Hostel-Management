@@ -1,0 +1,8 @@
+$kind: http-request
+method: POST
+url: '{{baseUrl}}/api/v1/admin/sms/guest-digest'
+order: 3000
+description: |-
+  Caller: provost, or Authorization Bearer set to SMS_DIGEST_TOKEN when that secret is set.
+  One office digest per hall date. No phones or no new approvals returns 204.
+  Fly cron is not enabled. guest_digest_hour is the clock a later job should use.

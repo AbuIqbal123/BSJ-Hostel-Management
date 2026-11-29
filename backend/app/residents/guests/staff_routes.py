@@ -15,6 +15,15 @@ from app.residents.guests.decisions import (
     StayNotPendingError,
     apply_decision,
 )
+from app.residents.guests.identity import (
+    DECISION_REQUIRED,
+    identity_file_response,
+    identity_required,
+    identity_stored,
+    load_guest_identity,
+    load_guest_identity_file,
+    missing_document,
+)
 from app.residents.guests.payment_evidence import (
     clear_evidence,
     display_filename,
@@ -117,6 +126,37 @@ def get_guest_stay(
     return stay
 
 
+@router.get("/guest-stays/{guest_stay_id}/identity-document")
+def read_guest_stay_identity(
+    guest_stay_id: str,
+    _account: OfficeDep,
+    connection: ConnectionDep,
+) -> dict:
+    stay = load_guest_stay(connection, guest_stay_id, today=clock.hall_local_date(clock.utc_now()))
+    if stay is None:
+        raise ApiError(404, "not_found", "That record was not found.")
+    meta = load_guest_identity(connection, guest_stay_id)
+    if meta is None:
+        raise missing_document()
+    return meta.as_dict()
+
+
+@router.get("/guest-stays/{guest_stay_id}/identity-document/file")
+def download_guest_stay_identity(
+    guest_stay_id: str,
+    _account: OfficeDep,
+    connection: ConnectionDep,
+) -> Response:
+    stay = load_guest_stay(connection, guest_stay_id, today=clock.hall_local_date(clock.utc_now()))
+    if stay is None:
+        raise ApiError(404, "not_found", "That record was not found.")
+    loaded = load_guest_identity_file(connection, guest_stay_id)
+    if loaded is None:
+        raise missing_document()
+    content, content_type = loaded
+    return identity_file_response(content, content_type, guest_stay_id)
+
+
 @router.post("/guest-stays/{guest_stay_id}/decision", response_model=GuestStayBody)
 def decide_guest_stay(
     guest_stay_id: str,
@@ -149,6 +189,8 @@ def decide_guest_stay(
             "not_pending",
             "A guest stay cannot be rejected after the guest has arrived.",
         )
+    if not identity_stored(connection, guest_stay_id):
+        raise identity_required(DECISION_REQUIRED)
     try:
         status = apply_decision(
             connection,

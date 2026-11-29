@@ -727,3 +727,12 @@ def test_migration_0019_clears_legacy_evidence_metadata(database_path: Path) -> 
         assert paid["payment_status"] == "paid"
     finally:
         connection.close()
+
+
+def test_evidence_display_name_strips_a_path_and_falls_back_to_evidence() -> None:
+    from app.residents.guests.payment_evidence import display_filename
+
+    assert display_filename("../../receipt.png") == "receipt.png"
+    assert display_filename("C:\\receipts\\desk.pdf") == "desk.pdf"
+    assert display_filename(None) == "evidence"
+    assert display_filename("  ") == "evidence"

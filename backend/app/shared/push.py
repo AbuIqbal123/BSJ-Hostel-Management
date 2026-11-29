@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from app.shared.auth.roles import REGISTER
 from app.shared.config import get_settings
 
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
@@ -30,7 +29,7 @@ SENT: list[dict] = []
 
 @dataclass(frozen=True)
 class PushJob:
-    """One alert. `user_ids` are residents; `staff` sends to every warden and provost."""
+    """One alert. `user_ids` are residents. `staff_roles` names the staff phones."""
 
     title: str
     body: str
@@ -39,7 +38,7 @@ class PushJob:
     resident_id: str
     notification_id: str
     user_ids: tuple[str, ...] = ()
-    staff: bool = False
+    staff_roles: tuple[str, ...] = ()
     subtitle: str = ""
     extra: dict = field(default_factory=dict)
 
@@ -71,14 +70,15 @@ def _badge(connection, user_id: str, role: str) -> int:
 
 
 def _messages(connection, job: PushJob) -> list[dict]:
-    if job.staff:
+    if job.staff_roles:
         rows = connection.execute(
             f"""
             SELECT push_tokens.token, users.id AS user_id, users.role
             FROM push_tokens JOIN users ON users.id = push_tokens.user_id
-            WHERE users.status = 'active' AND users.role IN ({",".join("?" * len(REGISTER))})
+            WHERE users.status = 'active'
+              AND users.role IN ({",".join("?" * len(job.staff_roles))})
             """,
-            tuple(sorted(REGISTER)),
+            job.staff_roles,
         ).fetchall()
     else:
         rows = connection.execute(

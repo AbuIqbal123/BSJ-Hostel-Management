@@ -25,6 +25,7 @@ import {
   canShowOfficePasswordReset,
   canSuspendAccounts,
   editsHallSettings,
+  noticeLabel,
   officeMessage,
   parseClock,
   parseSeason,
@@ -343,6 +344,43 @@ describe("hall office display", () => {
       readSms,
     );
     expect(texts?.items[0]).toMatchObject({ notice: "late_notice", residentName: "Amina Khan" });
+    expect(noticeLabel("third_late")).toBe("Third late");
+    expect(noticeLabel("guest_digest")).toBe("Guest digest");
+    const digest = readSms({
+      id: "d",
+      outing_id: null,
+      resident_id: null,
+      resident_name: null,
+      notice_type: "guest_digest",
+      recipient_phone: "+919800000001",
+      body: "Guest approvals",
+      status: "sent",
+      created_at: "2026-10-05T13:30:00Z",
+    });
+    expect(digest).toMatchObject({ notice: "guest_digest", residentName: null });
+    expect(
+      readPage(
+        {
+          total: 1,
+          limit: 50,
+          offset: 0,
+          items: [
+            {
+              id: "d",
+              outing_id: null,
+              resident_id: null,
+              resident_name: null,
+              notice_type: "guest_digest",
+              recipient_phone: "+919800000001",
+              body: "Guest approvals",
+              status: "sent",
+              created_at: "2026-10-05T13:30:00Z",
+            },
+          ],
+        },
+        readSms,
+      )?.items,
+    ).toHaveLength(1);
     expect(
       readAudit({
         id: "e",

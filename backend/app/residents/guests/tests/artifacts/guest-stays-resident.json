@@ -24,6 +24,7 @@
     "payment_evidence_content_type": null,
     "payment_evidence_uploaded_at": null,
     "payment_evidence_uploaded_by": null,
+    "guest_identity_provided": false,
     "arrived_at": null,
     "departed_at": null,
     "created_at": "2026-09-30T13:00:00Z",

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.residents.guests.tests.identity_http import attach_guest_identity
 from app.shared.testing_env import role_credential
 
 
@@ -118,7 +119,10 @@ def apply_stay(client: TestClient, token: str) -> str:
         },
     )
     assert response.status_code == 201, response.text
-    return response.json()["id"]
+    stay_id = response.json()["id"]
+    attached = attach_guest_identity(client, token, stay_id)
+    assert attached.status_code == 201, attached.text
+    return stay_id
 
 
 def inbox(client: TestClient, token: str) -> list[dict]:

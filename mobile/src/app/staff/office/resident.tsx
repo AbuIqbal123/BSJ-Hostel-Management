@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { Alert, Image, StyleSheet, Text, View } from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { DenseRow } from "@/components/dense-row";
 import { HallButton } from "@/components/hall-button";
@@ -13,6 +13,7 @@ import { useKeyedButtonFeedback } from "@/button-feedback";
 import { useDelayedLoading } from "@/use-delayed-loading";
 import { pageQuery } from "@/list-page";
 import {
+  OFFBOARD_CONFIRM,
   REISSUE_CONFIRM,
   RESET_CONFIRM,
   canResetPassword,
@@ -30,7 +31,14 @@ import {
   type OfficeRoom,
   type ResidentDraft,
 } from "@/office";
+import {
+  IDENTITY_KINDS,
+  identityKindLabel,
+  type IdentityKind,
+} from "@/identity-document";
 import { PASSWORD_RULES } from "@/password-rules";
+import { pickCameraPhoto, pickLibraryPhoto, pickPdf } from "@/pick-upload";
+import { prepareUpload } from "@/prepare-upload";
 import { useSession } from "@/session";
 import { useHallColors } from "@/theme/colors";
 import { text } from "@/theme/text";
@@ -61,13 +69,135 @@ function fromAccount(account: OfficeResident): ResidentDraft {
   };
 }
 
+function ResidentIdentity({ residentId }: { residentId: string }) {
+  const colors = useHallColors();
+  const { staffRequest, staffFile, staffPreview } = useSession();
+  const [kind, setKind] = useState<IdentityKind>("aadhaar");
+  const [note, setNote] = useState("");
+  const [stored, setStored] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [file, setFile] = useState<{ uri: string; name: string; type: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const path = `/admin/residents/${encodeURIComponent(residentId)}/identity-document`;
+    const reply = await staffRequest(path);
+    if (!reply.ok) {
+      if (reply.code === "not_found") {
+        setStored(null);
+        setPreview(null);
+        return;
+      }
+      setError(reply.message);
+      return;
+    }
+    const body = reply.data;
+    const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+    const original = typeof record.original_name === "string" ? record.original_name : "Stored";
+    const storedKind = typeof record.kind === "string" ? record.kind : "";
+    setStored(`${identityKindLabel(storedKind)} · ${original}`);
+    if (storedKind === "aadhaar" || storedKind === "student_id" || storedKind === "passport") {
+      setKind(storedKind);
+    }
+    setNote(typeof record.note === "string" ? record.note : "");
+    const contentType = typeof record.content_type === "string" ? record.content_type : "";
+    if (!contentType.startsWith("image/")) {
+      setPreview(null);
+      return;
+    }
+    const shot = await staffPreview(`${path}/file`);
+    setPreview(shot.ok ? shot.uri : null);
+  }, [residentId, staffPreview, staffRequest]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const accept = async (picked: Awaited<ReturnType<typeof pickCameraPhoto>>) => {
+    if (picked.status === "refused") {
+      setError(picked.message);
+      return;
+    }
+    if (picked.status !== "picked") {
+      return;
+    }
+    const prepared = await prepareUpload(picked.source);
+    if (!prepared.ok) {
+      setError(prepared.message);
+      return;
+    }
+    setFile({ uri: prepared.file.uri, name: prepared.file.name, type: prepared.file.type });
+    setError(null);
+  };
+
+  const upload = async () => {
+    if (!file || busy) {
+      return;
+    }
+    setBusy(true);
+    const extra: Record<string, string> = { kind };
+    if (note.trim().length > 0) {
+      extra.note = note.trim();
+    }
+    const reply = await staffFile(
+      `/admin/residents/${encodeURIComponent(residentId)}/identity-document`,
+      file,
+      { name: "document", extra },
+    );
+    setBusy(false);
+    if (!reply.ok) {
+      setError(reply.message);
+      return;
+    }
+    setFile(null);
+    setError(null);
+    await load();
+  };
+
+  return (
+    <View style={styles.password}>
+      <Text style={[text.body, { color: colors.ink }]}>Identity document</Text>
+      {stored ? <Text style={[text.error, { color: colors.inkSoft }]}>{stored}</Text> : null}
+      {preview ? (
+        <Image source={{ uri: preview }} style={styles.preview} accessibilityIgnoresInvertColors />
+      ) : null}
+      <ChoiceLine
+        label="Kind"
+        value={kind}
+        options={IDENTITY_KINDS.map((item) => ({ value: item.id, label: item.label }))}
+        onChange={(value) => {
+          if (value === "aadhaar" || value === "student_id" || value === "passport") {
+            setKind(value);
+          }
+        }}
+      />
+      <TextField label="Note" value={note} onChangeText={setNote} maxLength={200} />
+      <HallButton kind="text" label="Take a photo" disabled={busy} onPress={() => { void pickCameraPhoto("Allow the camera in Settings to photograph an ID").then(accept); }} />
+      <HallButton kind="text" label="Choose a photo" disabled={busy} onPress={() => { void pickLibraryPhoto("Allow photos in Settings to choose an ID").then(accept); }} />
+      <HallButton kind="text" label="Choose a PDF" disabled={busy} onPress={() => { void pickPdf().then(accept); }} />
+      {file ? <Text style={[text.error, { color: colors.inkSoft }]}>{file.name}</Text> : null}
+      <HallButton
+        kind="secondary"
+        label="Upload identity document"
+        disabled={!file || busy}
+        busy={busy}
+        onPress={() => void upload()}
+      />
+      {error ? <Text style={[text.error, { color: colors.danger }]}>{error}</Text> : null}
+    </View>
+  );
+}
+
 export default function OfficeResident() {
   const colors = useHallColors();
+  const router = useRouter();
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { user, staffRequest } = useSession();
   const actorRole = user?.role ?? "";
   const showSuspend = canSuspendAccounts(actorRole);
   const showReset = canResetPassword(actorRole, "resident");
+  const showOffboard = canSuspendAccounts(actorRole);
   const [account, setAccount] = useState<OfficeResident | null>(null);
   const [draft, setDraft] = useState<ResidentDraft>(BLANK);
   const [rooms, setRooms] = useState<OfficeRoom[]>([]);
@@ -77,7 +207,7 @@ export default function OfficeResident() {
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [roomsError, setRoomsError] = useState<string | null>(null);
-  const cue = useKeyedButtonFeedback<"save" | "reissue" | "reset">();
+  const cue = useKeyedButtonFeedback<"save" | "reissue" | "reset" | "offboard">();
 
   const fill = (key: keyof ResidentDraft) => (value: string) => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -227,6 +357,37 @@ export default function OfficeResident() {
     ]);
   };
 
+  const offboard = () => {
+    if (!account || cue.held) {
+      return;
+    }
+    Alert.alert(OFFBOARD_CONFIRM.title, OFFBOARD_CONFIRM.message, [
+      { text: "Back", style: "cancel" },
+      {
+        text: OFFBOARD_CONFIRM.action,
+        style: "destructive",
+        onPress: () => {
+          void (async () => {
+            cue.markBusy("offboard");
+            const reply = await staffRequest(
+              `/admin/residents/${encodeURIComponent(account.id)}/offboard`,
+              undefined,
+              "POST",
+            );
+            if (!reply.ok) {
+              setError(replyError(reply) ?? "She could not leave");
+              cue.markFailure();
+              return;
+            }
+            setError(null);
+            cue.markSuccess("offboard");
+            router.back();
+          })();
+        },
+      },
+    ]);
+  };
+
   const resetPassword = () => {
     if (!account || cue.held) {
       return;
@@ -323,6 +484,7 @@ export default function OfficeResident() {
           {account.presence === "outside" ? "Outside" : "Inside"}
         </Text>
       ) : null}
+      {account && id ? <ResidentIdentity residentId={id} /> : null}
       {account && showSuspend ? (
         <ChoiceLine
           label="Account"
@@ -378,6 +540,16 @@ export default function OfficeResident() {
               />
             </>
           ) : null}
+          {showOffboard ? (
+            <HallButton
+              kind="danger"
+              label="Offboard resident"
+              busy={cue.busy("offboard")}
+              succeeded={cue.succeeded("offboard")}
+              disabled={cue.held}
+              onPress={offboard}
+            />
+          ) : null}
         </View>
       ) : null}
       {pass ? (
@@ -397,4 +569,5 @@ export default function OfficeResident() {
 const styles = StyleSheet.create({
   password: { gap: 12 },
   pass: { gap: 8 },
+  preview: { width: 120, height: 160 },
 });

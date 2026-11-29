@@ -266,6 +266,9 @@ def test_duplicate_notice_does_not_drop_the_return(database_path: Path) -> None:
             notice = dict(
                 outing_id=OUTING_ID,
                 resident_id=RESIDENT_ID,
+                permission_id=None,
+                year_key=None,
+                digest_hall_date=None,
                 notice_type="return_notice",
                 phone="+919876543210",
                 body="Aisha Khan (B-204) has returned to Begum Sultan Jahan Hall.",

@@ -27,6 +27,7 @@ Organised by domain. Prefer these folders over dumping new files at the `docs/` 
 | [`engineering/coding-principles.md`](engineering/coding-principles.md) | DRY, layers, shy code, vendor seams |
 | [`engineering/dev-pre-commit.md`](engineering/dev-pre-commit.md) | Gitleaks via pre-commit |
 | [`engineering/open-questions.md`](engineering/open-questions.md) | Deferred product and engineering decisions |
+| [`engineering/guest-digest-cron.md`](engineering/guest-digest-cron.md) | How to turn on the guest-digest schedule later. It is off. |
 | [`security/pre-ship-checklist.md`](security/pre-ship-checklist.md) | Don't ship until you check this |
 | [`load.md`](load.md) | Optional Locust notes. Not part of the recorded catalog |
 
