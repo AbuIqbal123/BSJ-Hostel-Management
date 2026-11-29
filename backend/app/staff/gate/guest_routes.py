@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict
 
 from app.shared.page import PageDep
+from app.residents.guests.decisions import depart_approved_guest_stay, stamp_guest_arrival
 from app.residents.guests.identity import ARRIVAL_REQUIRED, identity_required, identity_stored
 from app.residents.guests.records import (
     derive_bucket,
@@ -264,22 +265,13 @@ def record_guest_arrival(
             "Payment must be marked before this guest can enter.",
         )
     now_text = clock.format_instant(clock.utc_now())
-    updated = connection.execute(
-        """
-        UPDATE guest_stays
-        SET
-          arrived_at = ?,
-          arrived_recorded_by = ?,
-          updated_at = ?
-        WHERE id = ?
-          AND status = 'approved'
-          AND payment_status = 'paid'
-          AND arrived_at IS NULL
-          AND departed_at IS NULL
-        RETURNING id, guest_name
-        """,
-        (now_text, account.id, now_text, guest_stay_id),
-    ).fetchone()
+    updated = stamp_guest_arrival(
+        connection,
+        guest_stay_id=guest_stay_id,
+        arrived_at=now_text,
+        arrived_recorded_by=account.id,
+        updated_at=now_text,
+    )
     if updated is None:
         raise ApiError(
             409,
@@ -314,29 +306,20 @@ def record_guest_departure(
     row = _host_fields(connection, guest_stay_id)
     if row is None:
         raise ApiError(404, "not_found", "That record was not found.")
-    if row["arrived_at"] is None or row["departed_at"] is not None or row["status"] not in {"approved", "pending"}:
+    if row["arrived_at"] is None or row["departed_at"] is not None or row["status"] != "approved":
         raise ApiError(
             409,
             "guest_not_in_hall",
             "That guest is not currently in the hall.",
         )
     now_text = clock.format_instant(clock.utc_now())
-    updated = connection.execute(
-        """
-        UPDATE guest_stays
-        SET
-          status = 'departed',
-          departed_at = ?,
-          departed_recorded_by = ?,
-          updated_at = ?
-        WHERE id = ?
-          AND status IN ('approved', 'pending')
-          AND arrived_at IS NOT NULL
-          AND departed_at IS NULL
-        RETURNING id, guest_name
-        """,
-        (now_text, account.id, now_text, guest_stay_id),
-    ).fetchone()
+    updated = depart_approved_guest_stay(
+        connection,
+        guest_stay_id=guest_stay_id,
+        departed_at=now_text,
+        departed_recorded_by=account.id,
+        updated_at=now_text,
+    )
     if updated is None:
         raise ApiError(
             409,

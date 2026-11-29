@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from app.residents.permissions.transitions import move_permissions
+from app.shared import clock
 from app.shared.audit import record_audit
 from app.shared.like import like_contains
+
+# Submit allows this much clock skew. A pending permission is not expired until
+# its departure is past the same window, so a just-accepted request can still be cancelled.
+DEPARTURE_PAST_SKEW = timedelta(minutes=5)
 
 PermissionType = Literal["late_night", "home_going"]
 PermissionStatus = Literal[
@@ -136,39 +143,43 @@ def expire_passed_permissions(
     resident_id: str | None = None,
     permission_id: str | None = None,
 ) -> int:
-    """Mark unused approved permissions past their expected return as expired."""
-    clauses = [
-        "status = 'approved'",
-        "expected_return_at < ?",
-    ]
-    params: list[str] = [now_text]
-    if resident_id is not None:
-        clauses.append("resident_id = ?")
-        params.append(resident_id)
-    if permission_id is not None:
-        clauses.append("id = ?")
-        params.append(permission_id)
-    where = " AND ".join(clauses)
-    rows = connection.execute(
-        f"""
-        UPDATE permissions
-        SET status = 'expired', updated_at = ?
-        WHERE {where}
-        RETURNING id, short_place, type
-        """,
-        [now_text, *params],
-    ).fetchall()
-    for row in rows:
-        label = "late-night" if row["type"] == "late_night" else "home-going"
-        record_permission(
+    """Mark unused permissions whose window has passed as expired.
+
+    An approved permission expires when its expected return has passed.
+    A pending permission expires when its departure is past the submit clock skew.
+    It keeps no decider.
+    """
+    pending_cutoff = clock.format_instant(
+        clock.parse_instant(now_text) - DEPARTURE_PAST_SKEW
+    )
+    scopes = (
+        ("approved", "expected_return_at", "An approved", now_text),
+        ("pending", "departure_at", "A pending", pending_cutoff),
+    )
+    expired = 0
+    for from_status, before_column, word, cutoff in scopes:
+        rows = move_permissions(
             connection,
-            now_text,
-            None,
-            "permission.expired",
-            row["id"],
-            f"An approved {label} permission for {row['short_place']} expired unused.",
+            from_statuses=(from_status,),
+            to_status="expired",
+            updated_at=now_text,
+            permission_id=permission_id,
+            resident_id=resident_id,
+            before_column=before_column,
+            before_instant=cutoff,
         )
-    return len(rows)
+        for row in rows:
+            label = "late-night" if row["type"] == "late_night" else "home-going"
+            record_permission(
+                connection,
+                now_text,
+                None,
+                "permission.expired",
+                row["id"],
+                f"{word} {label} permission for {row['short_place']} expired unused.",
+            )
+        expired += len(rows)
+    return expired
 
 
 def load_permission(connection: sqlite3.Connection, permission_id: str) -> PermissionBody:

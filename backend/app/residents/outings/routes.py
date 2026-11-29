@@ -17,6 +17,7 @@ from app.shared.auth.routes import AccountDep, ConnectionDep
 from app.shared.db import hall_settings
 from app.shared.errors import ApiError
 from app.residents.home.routes import ResidentDep
+from app.residents.outings.transitions import move_outings
 from app.residents.outings.records import (
     OutingBody,
     can_modify_outing,
@@ -357,13 +358,13 @@ def cancel_outing(outing_id: str, account: ResidentDep, connection: ConnectionDe
     connection.commit()
     outing = _own_outing(connection, outing_id, account.id)
     _refuse_unless_changeable(outing, now)
-    connection.execute(
-        """
-        UPDATE outings
-        SET status = 'cancelled', cancelled_at = ?, updated_at = ?
-        WHERE id = ? AND status = 'planned'
-        """,
-        (now_text, now_text, outing["id"]),
+    move_outings(
+        connection,
+        from_statuses=("planned",),
+        to_status="cancelled",
+        updated_at=now_text,
+        outing_id=outing["id"],
+        fields={"cancelled_at": now_text},
     )
     record_outing(
         connection,

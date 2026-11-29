@@ -11,7 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.shared.page import PageDep
 from app.residents.home.routes import ResidentDep
+from app.residents.permissions.transitions import move_permissions
 from app.residents.permissions.records import (
+    DEPARTURE_PAST_SKEW,
     PermissionBody,
     PermissionPageBody,
     PermissionStatus,
@@ -28,7 +30,6 @@ from app.shared.errors import ApiError
 router = APIRouter(prefix="/api/v1", tags=["Resident"])
 
 # Phones and the hall clock can disagree by a little; allow a short skew.
-DEPARTURE_PAST_SKEW = timedelta(minutes=5)
 LATE_NIGHT_SAME_DAY = (
     "A late-night return has to be the same day. Only 12:00 AM can be the next day."
 )
@@ -321,15 +322,14 @@ def cancel_permission(
         resident_id=account.id,
         permission_id=permission_id,
     )
-    updated = connection.execute(
-        """
-        UPDATE permissions
-        SET status = 'cancelled', updated_at = ?
-        WHERE id = ? AND status IN ('pending', 'approved')
-        RETURNING id, type, short_place
-        """,
-        (now_text, permission_id),
-    ).fetchone()
+    moved = move_permissions(
+        connection,
+        from_statuses=("pending", "approved"),
+        to_status="cancelled",
+        updated_at=now_text,
+        permission_id=permission_id,
+    )
+    updated = moved[0] if moved else None
     if updated is None:
         current = connection.execute(
             "SELECT status FROM permissions WHERE id = ?",

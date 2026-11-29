@@ -73,6 +73,16 @@ Store under `.cursor/skills/verify-bsj-hall/artifacts/<run_id>/<feature>/` (giti
 
 Proof standards: real login and real routes; capture action + resulting state; mocks only where the hall already isolates (SMS mock). Do not treat pytest alone as proof of the user path this skill maps.
 
+## Local pytest
+
+From `backend/`, pytest needs `APP_SECRET_KEY` from `app.shared.testing_env.signing_key_for_tests()`, the same value CI sets in `.github/workflows/checks.yml`. The suite is 192 tests or more.
+
+```bash
+cd backend
+export APP_SECRET_KEY="$(.venv/bin/python -c 'from app.shared.testing_env import signing_key_for_tests; print(signing_key_for_tests())')"
+.venv/bin/pytest -q
+```
+
 ## Cleanup
 
 ```bash

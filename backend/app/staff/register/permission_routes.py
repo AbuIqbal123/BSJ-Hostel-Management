@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.shared.page import PageDep
 from app.shared.schemas import DecisionRequest
+from app.residents.permissions.transitions import move_permissions
 from app.residents.permissions.records import (
     PermissionReviewBody,
     PermissionReviewPageBody,
@@ -131,15 +132,19 @@ def decide_permission(
     note = None if body.note is None else body.note.strip() or None
     if body.decision == "approved":
         _refuse_overlap(connection, permission_id)
-    row = connection.execute(
-        """
-        UPDATE permissions
-        SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?, updated_at = ?
-        WHERE id = ? AND status = 'pending'
-        RETURNING id, type, short_place, resident_id
-        """,
-        (body.decision, account.id, now_text, note, now_text, permission_id),
-    ).fetchone()
+    moved = move_permissions(
+        connection,
+        from_statuses=("pending",),
+        to_status=body.decision,
+        updated_at=now_text,
+        permission_id=permission_id,
+        fields={
+            "decided_by": account.id,
+            "decided_at": now_text,
+            "decision_note": note,
+        },
+    )
+    row = moved[0] if moved else None
     if row is None:
         existing = connection.execute(
             "SELECT status FROM permissions WHERE id = ?",

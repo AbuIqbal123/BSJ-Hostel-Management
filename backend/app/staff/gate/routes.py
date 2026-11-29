@@ -11,6 +11,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.shared.page import PageDep
+from app.residents.outings.transitions import move_outings
+from app.residents.permissions.transitions import move_permissions
 from app.residents.outings.records import (
     OutingBody,
     expire_passed_plans,
@@ -211,17 +213,13 @@ def _record_ordinary_exit(
     full_name: str,
     place: str,
 ) -> OutingBody:
-    connection.execute(
-        """
-        UPDATE outings
-        SET
-          status = 'outside',
-          exited_at = ?,
-          exit_recorded_by = ?,
-          updated_at = ?
-        WHERE id = ? AND status = 'planned'
-        """,
-        (now_text, account.id, now_text, outing_id),
+    move_outings(
+        connection,
+        from_statuses=("planned",),
+        to_status="outside",
+        updated_at=now_text,
+        outing_id=outing_id,
+        fields={"exited_at": now_text, "exit_recorded_by": account.id},
     )
     connection.execute(
         """
@@ -286,13 +284,12 @@ def _open_permission_exit(
             day,
         ),
     )
-    connection.execute(
-        """
-        UPDATE permissions
-        SET status = 'in_use', updated_at = ?
-        WHERE id = ? AND status = 'approved'
-        """,
-        (now_text, permission["id"]),
+    move_permissions(
+        connection,
+        from_statuses=("approved",),
+        to_status="in_use",
+        updated_at=now_text,
+        permission_id=permission["id"],
     )
     connection.execute(
         """
@@ -326,17 +323,13 @@ def _record_return(
     # She is still outside here. A late notice is due before the return
     # changes that, including when nobody has opened the register.
     consider_late_notices(connection, now_text)
-    connection.execute(
-        """
-        UPDATE outings
-        SET
-          status = 'returned',
-          returned_at = ?,
-          return_recorded_by = ?,
-          updated_at = ?
-        WHERE id = ? AND status = 'outside'
-        """,
-        (now_text, account.id, now_text, outing_id),
+    move_outings(
+        connection,
+        from_statuses=("outside",),
+        to_status="returned",
+        updated_at=now_text,
+        outing_id=outing_id,
+        fields={"returned_at": now_text, "return_recorded_by": account.id},
     )
     connection.execute(
         """
@@ -347,13 +340,12 @@ def _record_return(
         (now_text, outing_id),
     )
     if permission_id is not None:
-        connection.execute(
-            """
-            UPDATE permissions
-            SET status = 'completed', updated_at = ?
-            WHERE id = ? AND status = 'in_use'
-            """,
-            (now_text, permission_id),
+        move_permissions(
+            connection,
+            from_statuses=("in_use",),
+            to_status="completed",
+            updated_at=now_text,
+            permission_id=permission_id,
         )
     record_outing(
         connection,

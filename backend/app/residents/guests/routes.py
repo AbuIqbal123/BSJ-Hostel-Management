@@ -18,6 +18,7 @@ from app.residents.guests.decisions import (
     StayNotPendingError,
     active_roommate_user_ids,
     apply_decision,
+    cancel_host_guest_stay,
 )
 from app.residents.guests.identity import (
     DECISION_REQUIRED,
@@ -372,23 +373,12 @@ def cancel_guest_stay(
         raise ApiError(404, "not_found", "That record was not found.")
     now_text = clock.format_instant(clock.utc_now())
     # Cancelled rows must have no decision fields (database CHECK).
-    updated = connection.execute(
-        """
-        UPDATE guest_stays
-        SET
-          status = 'cancelled',
-          decided_by = NULL,
-          decided_at = NULL,
-          decision_note = NULL,
-          updated_at = ?
-        WHERE id = ?
-          AND host_resident_id = ?
-          AND status IN ('pending', 'approved')
-          AND arrived_at IS NULL
-        RETURNING id, guest_name
-        """,
-        (now_text, guest_stay_id, account.id),
-    ).fetchone()
+    updated = cancel_host_guest_stay(
+        connection,
+        guest_stay_id=guest_stay_id,
+        host_resident_id=account.id,
+        updated_at=now_text,
+    )
     if updated is None:
         current = connection.execute(
             "SELECT status, arrived_at FROM guest_stays WHERE id = ?",
