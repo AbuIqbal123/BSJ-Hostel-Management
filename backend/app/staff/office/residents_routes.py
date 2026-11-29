@@ -11,6 +11,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.residents.departure import end_residency, leave_message
+from app.residents.guests.decisions import refresh_pending_guest_approvals_for_room
 from app.shared.page import PageDep
 from app.shared import clock
 from app.shared.audit import record_audit
@@ -299,6 +300,7 @@ def admin_update_resident(
             raise ApiError(422, "validation_error", _ROOM_FULL)
 
     now_text = clock.format_instant(clock.utc_now())
+    left_room_id = current.room_id if "room_id" in changes else None
     user_sets: list[str] = []
     user_values: list[object] = []
     resident_sets: list[str] = []
@@ -340,6 +342,13 @@ def admin_update_resident(
         if "beds" in message:
             raise ApiError(422, "validation_error", _ROOM_FULL) from exc
         raise
+
+    if left_room_id is not None:
+        refresh_pending_guest_approvals_for_room(
+            connection,
+            room_id=left_room_id,
+            now_text=now_text,
+        )
 
     new_status = changes.get("status")
     if new_status == "suspended" and current.status != "suspended":

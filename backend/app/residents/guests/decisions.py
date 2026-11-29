@@ -21,6 +21,7 @@ ALLOWED_GUEST_TRANSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("pending", "approved"),
         ("pending", "rejected"),
         ("pending", "cancelled"),
+        ("pending", "departed"),
         ("approved", "cancelled"),
         ("approved", "departed"),
     }
@@ -481,7 +482,7 @@ def cancel_unarrived_guest_stays(
     )
 
 
-def depart_approved_guest_stay(
+def depart_guest_stay(
     connection: sqlite3.Connection,
     *,
     guest_stay_id: str,
@@ -489,10 +490,11 @@ def depart_approved_guest_stay(
     departed_recorded_by: str,
     updated_at: str,
 ) -> sqlite3.Row | None:
+    """Record departure for an arrived guest. Approved or still-pending stays."""
     rows = move_guest_stays(
         connection,
         guest_stay_id=guest_stay_id,
-        from_statuses=("approved",),
+        from_statuses=("approved", "pending"),
         to_status="departed",
         updated_at=updated_at,
         require_arrived=True,
@@ -503,3 +505,51 @@ def depart_approved_guest_stay(
         },
     )
     return rows[0] if rows else None
+
+
+def depart_approved_guest_stay(
+    connection: sqlite3.Connection,
+    *,
+    guest_stay_id: str,
+    departed_at: str,
+    departed_recorded_by: str,
+    updated_at: str,
+) -> sqlite3.Row | None:
+    """Alias kept for callers; same as depart_guest_stay."""
+    return depart_guest_stay(
+        connection,
+        guest_stay_id=guest_stay_id,
+        departed_at=departed_at,
+        departed_recorded_by=departed_recorded_by,
+        updated_at=updated_at,
+    )
+
+
+def refresh_pending_guest_approvals_for_room(
+    connection: sqlite3.Connection,
+    *,
+    room_id: str,
+    now_text: str,
+) -> int:
+    """Approve pending stays in this room when the provost already said yes and no roommate is left to ask."""
+    stays = connection.execute(
+        """
+        SELECT guest_stays.id AS id, guest_stays.host_resident_id AS host_resident_id
+        FROM guest_stays
+        JOIN residents ON residents.user_id = guest_stays.host_resident_id
+        WHERE guest_stays.status = 'pending'
+          AND residents.room_id = ?
+          AND guest_stays.arrived_at IS NULL
+        """,
+        (room_id,),
+    ).fetchall()
+    moved = 0
+    for stay in stays:
+        provost = _approving_provost(connection, stay["id"])
+        if provost is None:
+            continue
+        if not _roommates_have_approved(connection, stay["id"], stay["host_resident_id"]):
+            continue
+        _mark_approved(connection, stay["id"], provost[0], provost[1], now_text)
+        moved += 1
+    return moved

@@ -136,6 +136,26 @@ def record_permission(
     record_audit(connection, when, actor_user_id, action, "permission", permission_id, summary)
 
 
+def _record_expired(
+    connection: sqlite3.Connection,
+    now_text: str,
+    rows: list,
+    *,
+    word: str,
+) -> int:
+    for row in rows:
+        label = "late-night" if row["type"] == "late_night" else "home-going"
+        record_permission(
+            connection,
+            now_text,
+            None,
+            "permission.expired",
+            row["id"],
+            f"{word} {label} permission for {row['short_place']} expired unused.",
+        )
+    return len(rows)
+
+
 def expire_passed_permissions(
     connection: sqlite3.Connection,
     now_text: str,
@@ -146,39 +166,88 @@ def expire_passed_permissions(
     """Mark unused permissions whose window has passed as expired.
 
     An approved permission expires when its expected return has passed.
-    A pending permission expires when its departure is past the submit clock skew.
-    It keeps no decider.
+    A pending late-night, or a pending home-going that spans hall days, expires
+    when its departure is past the submit clock skew. A same-day home-going that
+    is still waiting expires at the end of that hall day (its expected return).
+    Expired waiting rows keep no decider.
     """
     pending_cutoff = clock.format_instant(
         clock.parse_instant(now_text) - DEPARTURE_PAST_SKEW
     )
-    scopes = (
-        ("approved", "expected_return_at", "An approved", now_text),
-        ("pending", "departure_at", "A pending", pending_cutoff),
-    )
-    expired = 0
-    for from_status, before_column, word, cutoff in scopes:
-        rows = move_permissions(
+    expired = _record_expired(
+        connection,
+        now_text,
+        move_permissions(
             connection,
-            from_statuses=(from_status,),
+            from_statuses=("approved",),
             to_status="expired",
             updated_at=now_text,
             permission_id=permission_id,
             resident_id=resident_id,
-            before_column=before_column,
-            before_instant=cutoff,
-        )
-        for row in rows:
-            label = "late-night" if row["type"] == "late_night" else "home-going"
-            record_permission(
+            before_column="expected_return_at",
+            before_instant=now_text,
+        ),
+        word="An approved",
+    )
+    expired += _record_expired(
+        connection,
+        now_text,
+        move_permissions(
+            connection,
+            from_statuses=("pending",),
+            to_status="expired",
+            updated_at=now_text,
+            permission_id=permission_id,
+            resident_id=resident_id,
+            permission_type="late_night",
+            before_column="departure_at",
+            before_instant=pending_cutoff,
+        ),
+        word="A pending",
+    )
+    filters = ["status = 'pending'", "type = 'home_going'"]
+    params: list[object] = []
+    if permission_id is not None:
+        filters.append("id = ?")
+        params.append(permission_id)
+    if resident_id is not None:
+        filters.append("resident_id = ?")
+        params.append(resident_id)
+    waiting = connection.execute(
+        f"""
+        SELECT id, departure_at, expected_return_at
+        FROM permissions
+        WHERE {" AND ".join(filters)}
+        """,
+        params,
+    ).fetchall()
+    for row in waiting:
+        leave_day = clock.hall_calendar_date(row["departure_at"])
+        back_day = clock.hall_calendar_date(row["expected_return_at"])
+        if leave_day == back_day:
+            if row["expected_return_at"] >= now_text:
+                continue
+            before_column = "expected_return_at"
+            cutoff = now_text
+        else:
+            if row["departure_at"] >= pending_cutoff:
+                continue
+            before_column = "departure_at"
+            cutoff = pending_cutoff
+        expired += _record_expired(
+            connection,
+            now_text,
+            move_permissions(
                 connection,
-                now_text,
-                None,
-                "permission.expired",
-                row["id"],
-                f"{word} {label} permission for {row['short_place']} expired unused.",
-            )
-        expired += len(rows)
+                from_statuses=("pending",),
+                to_status="expired",
+                updated_at=now_text,
+                permission_id=row["id"],
+                before_column=before_column,
+                before_instant=cutoff,
+            ),
+            word="A pending",
+        )
     return expired
 
 

@@ -605,3 +605,40 @@ def test_approval_stands_after_last_roommate_is_offboarded(database_path: Path) 
         assert _roommates_have_approved(connection, STAY_ID, HOST_ID) is True
     finally:
         connection.close()
+
+
+def test_provost_yes_then_offboard_only_roommate_approves_the_stay(
+    database_path: Path,
+) -> None:
+    """Provost approves first while a roommate is still required; offboarding her finishes the yes."""
+    from app.residents.departure import end_residency
+
+    connection = _open(database_path)
+    connection.row_factory = sqlite3.Row
+    try:
+        _park_second_roommate(connection)
+        _insert_stay(connection, STAY_ID, HOST_ID)
+        assert (
+            _decide(
+                connection,
+                actor_user_id=PROVOST_ID,
+                role="provost",
+                decision="approved",
+                now_text=NOW,
+            )
+            == "pending"
+        )
+        assert _parent(connection, STAY_ID)[0] == "pending"
+        assert (
+            end_residency(
+                connection,
+                ROOMMATE_ID,
+                actor_user_id=PROVOST_ID,
+                kind="provost",
+            )
+            is None
+        )
+        assert active_roommate_user_ids(connection, HOST_ID) == []
+        assert _parent(connection, STAY_ID)[0] == "approved"
+    finally:
+        connection.close()

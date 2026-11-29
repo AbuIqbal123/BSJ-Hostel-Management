@@ -2434,11 +2434,12 @@ paths:
       operationId: record_guest_departure
       summary: Record guest departure
       description: |
-        Caller: gate, warden, or provost. The stay must be approved, and the guest
-        must currently be in the hall. A waiting stay is refused even when the
-        guest has arrived. Closes the stay. Departure is still recorded when the
-        end date has already passed. Empty POST body; no client-supplied time.
-        `departure_time` equals `recorded_at` (same server clock tick).
+        Caller: gate, warden, or provost. The guest must currently be in the hall
+        (arrived, not yet departed). The stay may be approved, or still waiting if
+        arrival was already recorded. Arrival itself stays approved-only. Closes the
+        stay. Departure is still recorded when the end date has already passed.
+        Empty POST body; no client-supplied time. `departure_time` equals
+        `recorded_at` (same server clock tick).
       parameters:
         - $ref: "#/components/parameters/GuestStayId"
       responses:
@@ -2919,9 +2920,8 @@ paths:
         `created_from` and `created_to` are inclusive UTC bounds on
         `created_at`; `q` matches the resident's name or room label.
         `order=departure` sorts by departure, soonest first. Each item is a PermissionReview (includes resident
-        identity). Does not expire passed permissions; call
-        POST /api/v1/permissions/expire-passed first when the queue needs a
-        fresh status.
+        identity). Runs the same expiry path as POST /api/v1/permissions/expire-passed
+        before listing, so stale pending rows leave the queue.
       parameters:
         - name: status
           in: query
@@ -2995,9 +2995,11 @@ paths:
       summary: Expire passed unused permissions
       description: |
         Caller: warden or provost. Marks every unused approved permission whose
-        expected return has passed as expired, and every waiting permission whose
-        departure is past the submit clock skew as expired. GET queue and
-        GET-by-id do not perform this work. Safe to call before opening the queue.
+        expected return has passed as expired. Waiting late-night permissions, and
+        waiting home-going permissions that span more than one hall day, expire when
+        departure is past the submit clock skew. A waiting same-day home-going
+        expires at the end of that hall day. The staff queue list also runs this
+        path. GET-by-id does not. Safe to call before opening the queue.
       responses:
         "200":
           description: Count of permissions updated.

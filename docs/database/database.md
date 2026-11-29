@@ -396,7 +396,7 @@ The short place lets the warden's card read "Home going · Lucknow" without open
 - Completed: that outing was returned.
 - Rejected, cancelled, and expired: finished. They do not start again.
 
-From waiting, a warden or the provost can reject it, or the resident can cancel it. From approved, the resident can cancel it before leaving. An approved permission whose expected return has passed, and which the resident never used, becomes expired. A waiting permission whose departure is past the same few minutes of clock skew allowed on submit, and which was never decided, becomes expired with no decider. That check runs on write paths (plan, submit, cancel, decision, gate scan) and on the explicit expire-passed posts (`POST /api/v1/me/expire-passed` for the resident's own plans and permissions; `POST /api/v1/permissions/expire-passed` for staff across the hall). GET routes do not write expiry. Guardian-message sends also consider expiry. Once expired it no longer counts as waiting or approved, and the gate cannot open an outing from it.
+From waiting, a warden or the provost can reject it, or the resident can cancel it. From approved, the resident can cancel it before leaving. An approved permission whose expected return has passed, and which the resident never used, becomes expired. A waiting late-night permission, or a waiting home-going that spans more than one hall day, expires when its departure is past the same few minutes of clock skew allowed on submit, with no decider. A waiting same-day home-going expires at the end of that hall day (its expected return), so staff can still decide it during the day. That check runs on write paths (plan, submit, cancel, decision, gate scan), on the staff permission queue list (`GET /api/v1/permissions`), and on the explicit expire-passed posts (`POST /api/v1/me/expire-passed` for the resident's own plans and permissions; `POST /api/v1/permissions/expire-passed` for staff across the hall). Other GET routes do not write expiry. When a decision finds the row already expired, the expiry is committed before the 409 so the queue no longer shows it. Guardian-message sends also consider expiry. Once expired it no longer counts as waiting or approved, and the gate cannot open an outing from it.
 
 The use window runs from the departure minus the early-leave setting, through the expected return. The gate can open an outing from the permission only inside that window.
 
@@ -553,11 +553,11 @@ The state and the times agree:
 
 - From waiting, before arrival, the resident may edit name, relation, dates, and reason. The stay stays waiting and the staff decision stays empty. Decision rows already recorded stay.
 - A roommate, a warden, or the provost may reject a waiting stay. That rejects it at once. A roommate's no leaves the staff decision empty. The hall office's no records the warden or provost who decided.
-- The stay becomes approved only when every roommate required at that moment has approved and the hall office has approved, in either order. Until then it stays waiting, and the staff decision stays empty. When it becomes approved, decided_by is that warden or provost. A roommate who already decided still has her row after she moves; the roommates still required are whoever shares the room now. When no roommate is required, the hall-office yes approves the stay.
+- The stay becomes approved only when every roommate required at that moment has approved and the hall office has approved, in either order. Until then it stays waiting, and the staff decision stays empty. When it becomes approved, decided_by is that warden or provost. A roommate who already decided still has her row after she moves; the roommates still required are whoever shares the room now. When no roommate is required, the hall-office yes approves the stay. When a required roommate leaves the room (offboard or a room move) and the hall office has already said yes, the stay is re-checked and becomes approved if no roommate remains to ask.
 - The resident may cancel while waiting. An approved stay cannot be edited. Before arrival the resident may still cancel it.
 - After arrival the resident cannot edit the stay, whether it is waiting or approved, and cannot cancel it.
 - Approved is the stay that can be in the hall. Arrival is a time on that stay, not a new state.
-- Departure moves an approved stay to departed. A waiting stay is refused, even when the guest has already arrived.
+- Departure moves an arrived stay to departed when it is approved, or when it is still waiting but the guest has already arrived. Arrival itself stays approved-only.
 
 Payment is a separate act by a warden or the provost. It can be marked before or after approval, and not after departure. Marking it unpaid again is allowed only before arrival. Marking it paid requires a payment note (off-system proof) and does not require a file. Marking it unpaid clears the payment staff member, the payment time, the payment note, and any optional payment evidence. Optional payment evidence (a JPEG, PNG, or PDF of at most 2 MiB) may be uploaded before or after marking paid, while the stay is still pending or approved and the guest has not arrived. The type is read from the file header. The bytes are stored as given in `guest_stay_payment_evidence`. Lists use the metadata columns on this stay and do not read the blob. Uploading evidence never marks the stay paid and is never required to mark paid. Clearing evidence leaves payment_status unchanged.
 
@@ -603,7 +603,7 @@ One row per stay. The blob is the guest's identity document. The metadata column
 
 Arrival is allowed only when the stay is approved, payment is paid, the guest identity document is stored, arrival is still empty, and today's hall date falls on the start date, the end date, or a day between them.
 
-Departure is allowed when the guest has arrived, departure is still empty, and the stay is approved. The stay then becomes departed. A waiting stay is refused with the same refusal as a guest who is not in the hall.
+Departure is allowed when the guest has arrived, departure is still empty, and the stay is approved or still waiting. The stay then becomes departed. Arrival stays approved-only: a waiting stay without arrival is refused with `guest_not_expected`.
 
 ### Guest lists
 

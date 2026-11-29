@@ -306,7 +306,11 @@ def record_guest_departure(
     row = _host_fields(connection, guest_stay_id)
     if row is None:
         raise ApiError(404, "not_found", "That record was not found.")
-    if row["arrived_at"] is None or row["departed_at"] is not None or row["status"] != "approved":
+    if (
+        row["arrived_at"] is None
+        or row["departed_at"] is not None
+        or row["status"] not in {"approved", "pending"}
+    ):
         raise ApiError(
             409,
             "guest_not_in_hall",

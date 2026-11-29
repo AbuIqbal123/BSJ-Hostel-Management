@@ -59,6 +59,8 @@ def list_permissions(
     order: Annotated[Literal["newest", "oldest", "departure"], Query()] = "newest",
     q: Annotated[str | None, Query(max_length=80)] = None,
 ) -> PermissionReviewPageBody:
+    now_text = clock.format_instant(clock.utc_now())
+    expire_passed_permissions(connection, now_text)
     limit = page.limit
     offset = page.offset
     filter_status = "pending" if status is None else status
@@ -152,6 +154,8 @@ def decide_permission(
         ).fetchone()
         if existing is None:
             raise ApiError(404, "not_found", "That record was not found.")
+        # Expiry already ran above; keep it when the decision refusal rolls back.
+        connection.commit()
         raise ApiError(
             409,
             "not_pending",

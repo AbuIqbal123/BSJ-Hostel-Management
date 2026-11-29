@@ -44,6 +44,7 @@ def move_permissions(
     updated_at: str,
     permission_id: str | None = None,
     resident_id: str | None = None,
+    permission_type: str | None = None,
     before_column: str | None = None,
     before_instant: str | None = None,
     fields: Mapping[str, object] | None = None,
@@ -51,7 +52,7 @@ def move_permissions(
     """Set status where the row is still one of from_statuses.
 
     Optional filters keep the compare-and-set to one permission, one resident,
-    or rows whose before_column is earlier than before_instant.
+    one type, or rows whose before_column is earlier than before_instant.
     """
     sources = tuple(from_statuses)
     if not sources:
@@ -79,6 +80,9 @@ def move_permissions(
     if resident_id is not None:
         where.append("resident_id = ?")
         params.append(resident_id)
+    if permission_type is not None:
+        where.append("type = ?")
+        params.append(permission_type)
     if before_column is not None:
         where.append(f"{before_column} < ?")
         params.append(before_instant)

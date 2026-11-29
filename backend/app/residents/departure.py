@@ -12,7 +12,10 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Literal
 
-from app.residents.guests.decisions import cancel_unarrived_guest_stays
+from app.residents.guests.decisions import (
+    cancel_unarrived_guest_stays,
+    refresh_pending_guest_approvals_for_room,
+)
 from app.residents.identity.documents import clear_identity_document
 from app.residents.outings.transitions import move_outings
 from app.residents.permissions.transitions import move_permissions
@@ -97,6 +100,7 @@ def end_residency(
         return LeaveRefusal("account_in_use", "guest_in_hall")
 
     now_text = clock.format_instant(clock.utc_now())
+    left_room_id = row["room_id"]
     move_outings(
         connection,
         from_statuses=("planned",),
@@ -157,6 +161,11 @@ def end_residency(
         ),
     )
     clear_identity_document(connection, resident_id)
+    refresh_pending_guest_approvals_for_room(
+        connection,
+        room_id=left_room_id,
+        now_text=now_text,
+    )
     if kind == "self":
         action = "resident.deleted"
         summary = "The resident deleted her account."
