@@ -320,8 +320,8 @@ def _mark_approved(
     provost_user_id: str,
     note: str | None,
     now_text: str,
-) -> None:
-    move_guest_stays(
+) -> bool:
+    moved = move_guest_stays(
         connection,
         guest_stay_id=guest_stay_id,
         from_statuses=("pending",),
@@ -333,6 +333,7 @@ def _mark_approved(
             "decision_note": note,
         },
     )
+    return bool(moved)
 
 
 def _roommates_have_approved(
@@ -561,7 +562,8 @@ def refresh_pending_guest_approvals_for_room(
             continue
         if not _roommates_have_approved(connection, stay["id"], stay["host_resident_id"]):
             continue
-        _mark_approved(connection, stay["id"], provost[0], provost[1], now_text)
+        if not _mark_approved(connection, stay["id"], provost[0], provost[1], now_text):
+            continue
         provost_name = connection.execute(
             "SELECT full_name FROM users WHERE id = ?",
             (provost[0],),
