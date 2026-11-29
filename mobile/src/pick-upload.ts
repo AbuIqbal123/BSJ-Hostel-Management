@@ -48,9 +48,10 @@ export async function pickLibraryPhoto(denied: string): Promise<PickOutcome> {
   return fromImage(result.canceled ? undefined : result.assets[0]);
 }
 
-export async function pickPdf(): Promise<PickOutcome> {
+/** Files the hall accepts: JPEG, PNG, or PDF. */
+export async function pickUploadFile(): Promise<PickOutcome> {
   const result = await DocumentPicker.getDocumentAsync({
-    type: "application/pdf",
+    type: ["image/jpeg", "image/png", "application/pdf"],
     copyToCacheDirectory: true,
     multiple: false,
   });
@@ -63,9 +64,10 @@ export async function pickPdf(): Promise<PickOutcome> {
     source: {
       uri: asset.uri,
       name: asset.name,
-      mime: asset.mimeType ?? "application/pdf",
+      mime: asset.mimeType ?? null,
       width: null,
       height: null,
     },
   };
 }
+

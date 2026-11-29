@@ -29,7 +29,8 @@ import {
   type PaymentCard,
   type PaymentStay,
 } from "@/payment-file";
-import { pickCameraPhoto, pickLibraryPhoto, pickPdf } from "@/pick-upload";
+import { DocumentUploadControl } from "@/components/document-upload-control";
+import type { PickOutcome } from "@/pick-upload";
 import { prepareUpload, type PreparedReceipt, type SourceFile } from "@/prepare-upload";
 import { useSession, type StaffReply } from "@/session";
 import { formatHallDate } from "@/format-when";
@@ -227,7 +228,7 @@ function PaymentDetail({ id }: { id: string }) {
     setDraft(prepared.file);
   };
 
-  const takePicked = async (picked: Awaited<ReturnType<typeof pickCameraPhoto>>) => {
+  const takePicked = async (picked: PickOutcome) => {
     if (picked.status === "refused") {
       setError(picked.message);
       return;
@@ -235,18 +236,6 @@ function PaymentDetail({ id }: { id: string }) {
     if (picked.status === "picked") {
       await accept(picked.source);
     }
-  };
-
-  const takePhoto = () => {
-    void pickCameraPhoto("Allow the camera in Settings to photograph a receipt").then(takePicked);
-  };
-
-  const choosePhoto = () => {
-    void pickLibraryPhoto("Allow photos in Settings to choose a receipt").then(takePicked);
-  };
-
-  const choosePdf = () => {
-    void pickPdf().then(takePicked);
   };
 
   const savePayment = async (status: "paid" | "unpaid") => {
@@ -396,9 +385,17 @@ function PaymentDetail({ id }: { id: string }) {
           ) : null}
           {locked ? null : (
             <>
-              <HallButton kind="text" label="Take a photo" disabled={busy} onPress={() => void takePhoto()} />
-              <HallButton kind="text" label="Choose a photo" disabled={busy} onPress={() => void choosePhoto()} />
-              <HallButton kind="text" label="Choose a PDF" disabled={busy} onPress={() => void choosePdf()} />
+              <DocumentUploadControl
+                label="Add receipt"
+                fileName={draft?.name ?? null}
+                previewUri={draft?.preview ? draft.uri : null}
+                disabled={busy}
+                cameraDenied="Allow the camera in Settings to photograph a receipt"
+                libraryDenied="Allow photos in Settings to choose a receipt"
+                onPicked={(picked) => {
+                  void takePicked(picked);
+                }}
+              />
               {draft ? (
                 <HallButton
                   kind="secondary"

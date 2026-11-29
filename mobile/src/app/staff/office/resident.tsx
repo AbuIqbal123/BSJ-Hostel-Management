@@ -3,6 +3,7 @@ import { Alert, Image, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { DenseRow } from "@/components/dense-row";
+import { DocumentUploadControl } from "@/components/document-upload-control";
 import { HallButton } from "@/components/hall-button";
 import { ListError } from "@/components/list-state";
 import { ChoiceLine, OfficeError, OfficeFrame, replyError } from "@/components/office-frame";
@@ -37,7 +38,7 @@ import {
   type IdentityKind,
 } from "@/identity-document";
 import { PASSWORD_RULES } from "@/password-rules";
-import { pickCameraPhoto, pickLibraryPhoto, pickPdf } from "@/pick-upload";
+import type { PickOutcome } from "@/pick-upload";
 import { prepareUpload } from "@/prepare-upload";
 import { useSession } from "@/session";
 import { useHallColors } from "@/theme/colors";
@@ -114,7 +115,7 @@ function ResidentIdentity({ residentId }: { residentId: string }) {
     void load();
   }, [load]);
 
-  const accept = async (picked: Awaited<ReturnType<typeof pickCameraPhoto>>) => {
+  const accept = async (picked: PickOutcome) => {
     if (picked.status === "refused") {
       setError(picked.message);
       return;
@@ -173,10 +174,16 @@ function ResidentIdentity({ residentId }: { residentId: string }) {
         }}
       />
       <TextField label="Note" value={note} onChangeText={setNote} maxLength={200} />
-      <HallButton kind="text" label="Take a photo" disabled={busy} onPress={() => { void pickCameraPhoto("Allow the camera in Settings to photograph an ID").then(accept); }} />
-      <HallButton kind="text" label="Choose a photo" disabled={busy} onPress={() => { void pickLibraryPhoto("Allow photos in Settings to choose an ID").then(accept); }} />
-      <HallButton kind="text" label="Choose a PDF" disabled={busy} onPress={() => { void pickPdf().then(accept); }} />
-      {file ? <Text style={[text.error, { color: colors.inkSoft }]}>{file.name}</Text> : null}
+      <DocumentUploadControl
+        label="Choose document"
+        fileName={file?.name ?? null}
+        disabled={busy}
+        cameraDenied="Allow the camera in Settings to photograph an ID"
+        libraryDenied="Allow photos in Settings to choose an ID"
+        onPicked={(picked) => {
+          void accept(picked);
+        }}
+      />
       <HallButton
         kind="secondary"
         label="Upload identity document"

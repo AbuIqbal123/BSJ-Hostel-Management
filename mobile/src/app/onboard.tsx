@@ -7,7 +7,6 @@ import {
   Animated,
   BackHandler,
   Easing,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,6 +17,7 @@ import {
 
 import { BackButton } from "@/components/back-button";
 import { ChoiceField, dismissOpenChoice } from "@/components/choice-field";
+import { DocumentUploadControl } from "@/components/document-upload-control";
 import { HallButton } from "@/components/hall-button";
 import { TextField } from "@/components/text-field";
 import {
@@ -30,15 +30,10 @@ import {
   onboardPersonError as personError,
   onboardPhoneError as phoneError,
 } from "@/onboard-form";
-import {
-  IDENTITY_KINDS,
-  identityKindLabel,
-  uploadOwnIdentityDocument,
-  type IdentityKind,
-} from "@/identity-document";
+import { uploadOwnIdentityDocument } from "@/identity-document";
 import { passwordRulesMet } from "@/password-rules";
 import { identityStepError, signupRecovery } from "@/onboard-room";
-import { pickCameraPhoto, pickLibraryPhoto, pickPdf } from "@/pick-upload";
+import type { PickOutcome } from "@/pick-upload";
 import { prepareUpload } from "@/prepare-upload";
 import { isRecord } from "@/json";
 import { ignore } from "@/safe";
@@ -161,7 +156,6 @@ type SignupDraft = {
   enrolment: string;
   password: string;
   phone: string;
-  identityKind: IdentityKind | null;
   identityNote: string;
   identityFile: HeldIdentity | null;
   guardianName: string;
@@ -180,7 +174,6 @@ function emptySignupDraft(): SignupDraft {
     enrolment: "",
     password: "",
     phone: "",
-    identityKind: null,
     identityNote: "",
     identityFile: null,
     guardianName: "",
@@ -235,7 +228,6 @@ export default function OnboardScreen() {
   const [password, setPassword] = useState(signupDraft.password);
   const passwordRef = useRef(signupDraft.password);
   const [phone, setPhone] = useState(signupDraft.phone);
-  const [identityKind, setIdentityKind] = useState<IdentityKind | null>(signupDraft.identityKind);
   const [identityNote, setIdentityNote] = useState(signupDraft.identityNote);
   const [identityFile, setIdentityFile] = useState<HeldIdentity | null>(signupDraft.identityFile);
   const [identityIssue, setIdentityIssue] = useState<string | null>(null);
@@ -280,10 +272,6 @@ export default function OnboardScreen() {
     () => COURSES.map((label) => ({ id: label, label })),
     [],
   );
-  const identityItems = useMemo(
-    () => IDENTITY_KINDS.map((item) => ({ id: item.id, label: item.label })),
-    [],
-  );
 
   stepRef.current = step;
 
@@ -297,7 +285,6 @@ export default function OnboardScreen() {
       enrolment,
       password,
       phone,
-      identityKind,
       identityNote,
       identityFile,
       guardianName,
@@ -316,7 +303,6 @@ export default function OnboardScreen() {
     guardianName,
     guardianPhone,
     identityFile,
-    identityKind,
     identityNote,
     password,
     phone,
@@ -452,15 +438,6 @@ export default function OnboardScreen() {
     setError(null);
   }, []);
 
-  const chooseKind = useCallback((id: string) => {
-    if (id !== "aadhaar" && id !== "student_id" && id !== "passport") {
-      return;
-    }
-    setIdentityKind(id);
-    setIdentityIssue(null);
-    setError(null);
-  }, []);
-
   const acceptIdentity = useCallback(async (source: Parameters<typeof prepareUpload>[0]) => {
     setBusy(true);
     const prepared = await prepareUpload(source);
@@ -479,7 +456,7 @@ export default function OnboardScreen() {
     setError(null);
   }, []);
 
-  const takeIdentity = useCallback(async (picked: Awaited<ReturnType<typeof pickCameraPhoto>>) => {
+  const takeIdentity = useCallback(async (picked: PickOutcome) => {
     if (picked.status === "refused") {
       setError(picked.message);
       return;
@@ -568,7 +545,7 @@ export default function OnboardScreen() {
       showStep(0);
       return;
     }
-    const identityProblem = identityStepError(identityKind, identityFile !== null, identityNote);
+    const identityProblem = identityStepError(identityFile !== null, identityNote);
     if (identityProblem) {
       setIdentityIssue(identityProblem);
       showStep(1);
@@ -618,8 +595,8 @@ export default function OnboardScreen() {
         accountCreated.current = true;
         signupDraft = { ...signupDraft, accountCreated: true };
       }
-      if (!identityKind || !identityFile) {
-        setIdentityIssue(identityStepError(identityKind, identityFile !== null, identityNote));
+      if (!identityFile) {
+        setIdentityIssue(identityStepError(false, identityNote));
         showStep(1);
         return;
       }
@@ -631,7 +608,7 @@ export default function OnboardScreen() {
       const uploaded = await uploadOwnIdentityDocument(
         signed.token,
         identityFile,
-        identityKind,
+        "student_id",
         identityNote,
       );
       if (uploaded) {
@@ -664,7 +641,6 @@ export default function OnboardScreen() {
     guardianName,
     guardianPhone,
     identityFile,
-    identityKind,
     identityNote,
     enrolmentField,
     loadOptions,
@@ -703,7 +679,7 @@ export default function OnboardScreen() {
       return;
     }
     if (step === 1) {
-      const problem = identityStepError(identityKind, identityFile !== null, identityNote);
+      const problem = identityStepError(identityFile !== null, identityNote);
       setIdentityIssue(problem);
       if (problem) {
         return;
@@ -724,7 +700,6 @@ export default function OnboardScreen() {
     enrolment,
     enrolmentField,
     identityFile,
-    identityKind,
     identityNote,
     personInvalid,
     revealContact,
@@ -872,45 +847,25 @@ export default function OnboardScreen() {
 
   const identity = (
     <View style={styles.fields}>
-      <ChoiceField
-        label="Document"
-        placeholder="Aadhaar, student ID, or passport"
-        valueLabel={identityKind ? identityKindLabel(identityKind) : null}
-        items={identityItems}
-        selectedId={identityKind}
-        onPick={chooseKind}
-        colors={colors}
-        note={identityIssue}
-      />
-      <HallButton
-        kind="text"
-        label="Take a photo"
+      <Text style={[text.label, { color: colors.inkSoft }]}>Student ID</Text>
+      <Text style={[text.caption, { color: colors.inkSoft }]}>
+        Upload a photo or file of your student ID card.
+      </Text>
+      <DocumentUploadControl
+        label="Upload document"
+        fileName={identityFile?.name ?? null}
+        previewUri={identityFile?.preview ? identityFile.uri : null}
         disabled={busy}
-        onPress={() => {
-          void pickCameraPhoto("Allow the camera in Settings to photograph your ID").then(takeIdentity);
+        cameraDenied="Allow the camera in Settings to photograph your student ID"
+        libraryDenied="Allow photos in Settings to choose your student ID"
+        onPicked={(picked) => {
+          void takeIdentity(picked);
         }}
       />
-      <HallButton
-        kind="text"
-        label="Choose a photo"
-        disabled={busy}
-        onPress={() => {
-          void pickLibraryPhoto("Allow photos in Settings to choose your ID").then(takeIdentity);
-        }}
-      />
-      <HallButton
-        kind="text"
-        label="Choose a PDF"
-        disabled={busy}
-        onPress={() => {
-          void pickPdf().then(takeIdentity);
-        }}
-      />
-      {identityFile?.preview ? (
-        <Image source={{ uri: identityFile.uri }} style={styles.preview} accessibilityIgnoresInvertColors />
-      ) : null}
-      {identityFile ? (
-        <Text style={[text.field, { color: colors.inkSoft }]}>{identityFile.name}</Text>
+      {identityIssue ? (
+        <Text accessibilityLiveRegion="polite" style={[text.error, { color: colors.danger }]}>
+          {identityIssue}
+        </Text>
       ) : null}
       <TextField
         label="Note"
@@ -1141,8 +1096,6 @@ const styles = StyleSheet.create({
     paddingLeft: 13,
   },
   flag: { fontSize: 17 },
-  preview: { width: 120, height: 160 },
-
   errorSlot: {
     position: "absolute",
     left: 0,

@@ -9,7 +9,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
-import { Alert, Image, InteractionManager, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, InteractionManager, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { goBackOr } from "@/back";
@@ -21,8 +21,9 @@ import { TextField } from "@/components/text-field";
 import { useButtonFeedback } from "@/button-feedback";
 import { HALL_ZONE, formatChipDay, formatHallDate, hallNow } from "@/format-when";
 import { GUEST_RELATIONS as RELATIONS, OTHER_RELATION, guestIdentityMissing, guestRelationFields as relationFields } from "@/guest-form";
+import { DocumentUploadControl } from "@/components/document-upload-control";
 import { IDENTITY_KINDS, type IdentityKind } from "@/identity-document";
-import { pickCameraPhoto, pickLibraryPhoto, pickPdf } from "@/pick-upload";
+import type { PickOutcome } from "@/pick-upload";
 import { prepareUpload, type PreparedReceipt } from "@/prepare-upload";
 import { hallDay } from "@/outing-when";
 import { paymentLabel } from "@/payment-file";
@@ -207,7 +208,7 @@ function GuestForm({ existing }: { existing?: GuestStay }) {
     endDate >= startDate &&
     identityGap === null;
 
-  const acceptIdentity = async (picked: Awaited<ReturnType<typeof pickCameraPhoto>>) => {
+  const acceptIdentity = async (picked: PickOutcome) => {
     if (picked.status === "refused") {
       setError(picked.message);
       return;
@@ -410,8 +411,12 @@ function GuestForm({ existing }: { existing?: GuestStay }) {
       </Pressable>
       {needsIdentity ? (
         <View style={styles.block}>
+          <Text style={[text.label, { color: colors.inkSoft }]}>Guest identity</Text>
+          <Text style={[text.caption, { color: colors.inkSoft }]}>
+            Upload a photo or file of their Aadhaar, student ID, or passport.
+          </Text>
           <ChoiceField
-            label="Identity document"
+            label="Document type"
             valueLabel={identityKind ? IDENTITY_KINDS.find((item) => item.id === identityKind)?.label ?? null : null}
             items={IDENTITY_KINDS}
             selectedId={identityKind}
@@ -425,6 +430,16 @@ function GuestForm({ existing }: { existing?: GuestStay }) {
             note={null}
             placeholder="Aadhaar, student ID, or passport"
           />
+          <DocumentUploadControl
+            label="Upload document"
+            fileName={identityFile?.name ?? null}
+            previewUri={identityFile?.preview ? identityFile.uri : null}
+            cameraDenied="Allow the camera in Settings to photograph their ID"
+            libraryDenied="Allow photos in Settings to choose their ID"
+            onPicked={(picked) => {
+              void acceptIdentity(picked);
+            }}
+          />
           <TextField
             label="Note"
             value={identityNote}
@@ -435,33 +450,6 @@ function GuestForm({ existing }: { existing?: GuestStay }) {
             autoComplete="off"
             maxLength={200}
           />
-          <HallButton
-            kind="text"
-            label="Take a photo"
-            onPress={() => {
-              void pickCameraPhoto("Allow the camera in Settings to photograph an ID").then(acceptIdentity);
-            }}
-          />
-          <HallButton
-            kind="text"
-            label="Choose a photo"
-            onPress={() => {
-              void pickLibraryPhoto("Allow photos in Settings to choose an ID").then(acceptIdentity);
-            }}
-          />
-          <HallButton
-            kind="text"
-            label="Choose a PDF"
-            onPress={() => {
-              void pickPdf().then(acceptIdentity);
-            }}
-          />
-          {identityFile?.preview ? (
-            <Image source={{ uri: identityFile.uri }} style={styles.preview} accessibilityIgnoresInvertColors />
-          ) : null}
-          {identityFile ? (
-            <Text style={[text.field, { color: colors.inkSoft }]}>{identityFile.name}</Text>
-          ) : null}
         </View>
       ) : null}
       <View style={styles.submit}>
@@ -819,7 +807,6 @@ const styles = StyleSheet.create({
     opacity: 0.02,
   },
   submit: { marginTop: 8 },
-  preview: { width: "100%", height: 180, borderRadius: 12 },
   sent: {
     position: "absolute",
     top: 0,

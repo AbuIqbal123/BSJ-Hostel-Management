@@ -79,8 +79,16 @@ export function uploadDecision(kind: EvidenceKind, width: number, height: number
   return { action: "jpeg", width: fitted.width, height: fitted.height, qualities: qualitySteps() };
 }
 
+/**
+ * Cache leaf so a replace writes a new path. React Native Image keys on URI;
+ * reusing `receipt.jpg` kept showing the previous photo.
+ */
+export function cacheFileName(name: string, now = Date.now(), nonce = Math.random()): string {
+  return `${now}-${Math.floor(nonce * 1_000_000)}-${name}`;
+}
+
 function namedCopy(uri: string, name: string): File {
-  const dest = new File(Paths.cache, name);
+  const dest = new File(Paths.cache, cacheFileName(name));
   if (dest.exists) {
     dest.delete();
   }
