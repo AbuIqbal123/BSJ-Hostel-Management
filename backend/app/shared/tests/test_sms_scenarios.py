@@ -585,17 +585,28 @@ def test_guest_digest_retries_a_failed_day(
         assert "Failed Day Guest" in body_text(database_path)
         connection = sqlite3.connect(database_path)
         try:
+            connection.row_factory = sqlite3.Row
             row = connection.execute(
                 """
-                SELECT status, body FROM guardian_messages
+                SELECT id, status, body FROM guardian_messages
                 WHERE dedupe_key = 'digest:2026-09-30:+919800000001'
+                """
+            ).fetchone()
+            audit = connection.execute(
+                """
+                SELECT entity_id FROM audit_log
+                WHERE action = 'sms.guest_digest'
                 """
             ).fetchone()
         finally:
             connection.close()
         assert row is not None
-        assert row[0] == "sent"
-        assert "Failed Day Guest" in row[1]
+        assert row["status"] == "sent"
+        assert "Failed Day Guest" in row["body"]
+        # A retry replaces the failed row and keeps its id. The audit names that row.
+        assert row["id"] == "bb100000-0000-4000-8000-0000000000f1"
+        assert audit is not None
+        assert audit["entity_id"] == row["id"]
 
         again = client.post("/api/v1/admin/sms/guest-digest", headers=headers)
         assert again.status_code == 204
