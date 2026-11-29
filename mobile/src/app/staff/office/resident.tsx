@@ -77,7 +77,12 @@ function ResidentIdentity({ residentId }: { residentId: string }) {
   const [note, setNote] = useState("");
   const [stored, setStored] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
-  const [file, setFile] = useState<{ uri: string; name: string; type: string } | null>(null);
+  const [file, setFile] = useState<{
+    uri: string;
+    name: string;
+    type: string;
+    preview: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -123,12 +128,17 @@ function ResidentIdentity({ residentId }: { residentId: string }) {
     if (picked.status !== "picked") {
       return;
     }
-    const prepared = await prepareUpload(picked.source);
+    const prepared = await prepareUpload(picked.source, "identity");
     if (!prepared.ok) {
       setError(prepared.message);
       return;
     }
-    setFile({ uri: prepared.file.uri, name: prepared.file.name, type: prepared.file.type });
+    setFile({
+      uri: prepared.file.uri,
+      name: prepared.file.name,
+      type: prepared.file.type,
+      preview: prepared.file.preview,
+    });
     setError(null);
   };
 
@@ -175,8 +185,9 @@ function ResidentIdentity({ residentId }: { residentId: string }) {
       />
       <TextField label="Note" value={note} onChangeText={setNote} maxLength={200} />
       <DocumentUploadControl
-        label="Choose document"
+        label="Upload document"
         fileName={file?.name ?? null}
+        previewUri={file?.preview ? file.uri : null}
         disabled={busy}
         cameraDenied="Allow the camera in Settings to photograph an ID"
         libraryDenied="Allow photos in Settings to choose an ID"

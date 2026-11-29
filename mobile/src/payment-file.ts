@@ -79,8 +79,23 @@ export function pdfDecision(bytes: number): string | null {
   return null;
 }
 
-/** The name sent with the file. JPEG is always receipt.jpg, never a HEIC name. */
-export function uploadName(kind: "jpeg" | "pdf", original: string): string {
+export type UploadPurpose = "receipt" | "identity";
+
+/** The name sent with the file. Receipt JPEGs stay receipt.jpg; ID docs keep a readable leaf. */
+export function uploadName(
+  kind: "jpeg" | "pdf",
+  original: string,
+  purpose: UploadPurpose = "receipt",
+): string {
+  if (purpose === "identity") {
+    if (kind === "jpeg") {
+      const leaf = displayName(original, "ID document.jpg");
+      const stem = leaf.replace(/\.[^.]+$/, "").trim() || "ID document";
+      return `${stem}.jpg`;
+    }
+    const name = displayName(original, "ID document.pdf");
+    return name.toLowerCase().endsWith(".pdf") ? name : "ID document.pdf";
+  }
   if (kind === "jpeg") {
     return "receipt.jpg";
   }

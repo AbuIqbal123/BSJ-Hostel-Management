@@ -111,8 +111,7 @@ function hoursNote(date: Date, hours: OrdinaryHours | null): string | null {
   return null;
 }
 
-/** Ordinary start clock on this hall day. */
-export function proposalLeave(hours: OrdinaryHours | null, daySource: Date = hallNow()): Date {
+function ordinaryStart(hours: OrdinaryHours | null, daySource: Date): Date {
   if (!hours) {
     return hallInstant(daySource, 7, 0);
   }
@@ -121,14 +120,67 @@ export function proposalLeave(hours: OrdinaryHours | null, daySource: Date = hal
   return hallInstant(daySource, hour, minute);
 }
 
-/** Ordinary end clock on this hall day. */
-export function proposalReturn(hours: OrdinaryHours | null, daySource: Date = hallNow()): Date {
+function ordinaryEnd(hours: OrdinaryHours | null, daySource: Date): Date {
   if (!hours) {
     return hallInstant(daySource, 18, 30);
   }
   const { end } = seasonWindow(daySource, hours);
   const { hour, minute } = parseClock(end);
   return hallInstant(daySource, hour, minute);
+}
+
+/** Next half-hour at least one minute ahead, not after `cap`. */
+function soonWithin(now: Date, cap: Date): Date {
+  const stepMs = 30 * 60 * 1000;
+  const rounded = new Date(Math.ceil((now.getTime() + 60_000) / stepMs) * stepMs);
+  if (rounded.getTime() > cap.getTime()) {
+    return cap.getTime() > now.getTime() ? cap : new Date(now.getTime() + 60_000);
+  }
+  return rounded;
+}
+
+/** Ordinary start on this hall day, rolled forward when that instant is already past. */
+export function proposalLeave(hours: OrdinaryHours | null, daySource: Date = hallNow()): Date {
+  const now = hallNow();
+  let day = daySource;
+  for (let i = 0; i < 3; i += 1) {
+    const start = ordinaryStart(hours, day);
+    if (start.getTime() > now.getTime()) {
+      return start;
+    }
+    const end = ordinaryEnd(hours, day);
+    if (end.getTime() > now.getTime()) {
+      return soonWithin(now, end);
+    }
+    day = shiftHallDay(day, 1);
+  }
+  return ordinaryStart(hours, shiftHallDay(daySource, 1));
+}
+
+/** Ordinary end on this hall day, rolled forward when that instant is already past. */
+export function proposalReturn(hours: OrdinaryHours | null, daySource: Date = hallNow()): Date {
+  const now = hallNow();
+  let day = daySource;
+  for (let i = 0; i < 3; i += 1) {
+    const end = ordinaryEnd(hours, day);
+    if (end.getTime() > now.getTime()) {
+      return end;
+    }
+    day = shiftHallDay(day, 1);
+  }
+  return ordinaryEnd(hours, shiftHallDay(daySource, 1));
+}
+
+/** Late-night Leave at: the next half-hour ahead (ordinary hours do not apply). */
+export function proposalLateLeave(now: Date = hallNow()): Date {
+  const stepMs = 30 * 60 * 1000;
+  return new Date(Math.ceil((now.getTime() + 60_000) / stepMs) * stepMs);
+}
+
+/** Late-night Back by: two hours after leave, same night (or midnight). */
+export function proposalLateReturn(leave: Date): Date {
+  const twoHours = new Date(leave.getTime() + 2 * 60 * 60 * 1000);
+  return sameNight(leave, twoHours) ?? hallAt(hallDay(shiftHallDay(leave, 1)), 0, 0);
 }
 
 export function notBefore(floor: Date, current: Date | null): Date | null {

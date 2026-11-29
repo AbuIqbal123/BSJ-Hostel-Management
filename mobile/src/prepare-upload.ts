@@ -1,7 +1,7 @@
 import { File, Paths } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 
-import { pdfDecision, uploadName } from "@/payment-file";
+import { pdfDecision, uploadName, type UploadPurpose } from "@/payment-file";
 import {
   PHOTO_TOO_LARGE,
   PHOTO_UNREADABLE,
@@ -99,6 +99,7 @@ function namedCopy(uri: string, name: string): File {
 /** Turn a picked photo or PDF into a file the hall will store. Images are re-encoded, so location data is not sent. */
 export async function prepareUpload(
   source: SourceFile,
+  purpose: UploadPurpose = "receipt",
 ): Promise<{ ok: true; file: PreparedReceipt } | { ok: false; message: string }> {
   const kind = evidenceKind(source.mime, source.name);
   if (kind === "pdf") {
@@ -107,7 +108,7 @@ export async function prepareUpload(
     if (refused) {
       return { ok: false, message: refused };
     }
-    const name = uploadName("pdf", source.name);
+    const name = uploadName("pdf", source.name, purpose);
     const file = namedCopy(source.uri, name);
     return { ok: true, file: { uri: file.uri, name, type: contentType("pdf"), bytes: file.size, preview: false } };
   }
@@ -129,7 +130,7 @@ export async function prepareUpload(
     const saved = await rendered.saveAsync({ compress: quality, format: SaveFormat.JPEG });
     const savedFile = new File(saved.uri);
     if (savedFile.size > 0 && savedFile.size <= TARGET_UPLOAD_BYTES) {
-      const name = uploadName("jpeg", source.name);
+      const name = uploadName("jpeg", source.name, purpose);
       const file = namedCopy(saved.uri, name);
       return { ok: true, file: { uri: file.uri, name, type: contentType("jpeg"), bytes: file.size, preview: true } };
     }

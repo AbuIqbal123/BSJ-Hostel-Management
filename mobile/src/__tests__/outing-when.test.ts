@@ -14,6 +14,8 @@ import {
   hallDay,
   leaveNote,
   notBefore,
+  proposalLateLeave,
+  proposalLateReturn,
   proposalLeave,
   proposalReturn,
   returnNote,
@@ -94,6 +96,38 @@ describe("ordinary hours from hall settings", () => {
     expect(returnNote(leave, back, artifactHours)).toBeNull();
     expect(leave.toISOString()).toBe(hallAt("2026-11-05", 6, 0).toISOString());
     expect(back.toISOString()).toBe(hallAt("2026-11-05", 18, 30).toISOString());
+  });
+
+  it("rolls Leave and Return forward when the ordinary clocks are already past", () => {
+    jest.setSystemTime(hallAt("2026-11-05", 15, 10));
+    const leave = proposalLeave(artifactHours);
+    const back = proposalReturn(artifactHours);
+    expect(leave.getTime()).toBeGreaterThan(Date.now());
+    expect(back.getTime()).toBeGreaterThan(Date.now());
+    expect(back.getTime()).toBeGreaterThan(leave.getTime());
+    expect(hallDay(leave)).toBe("2026-11-05");
+    expect(hallDay(back)).toBe("2026-11-05");
+    expect(leaveNote(leave, artifactHours)).toBeNull();
+    expect(returnNote(leave, back, artifactHours)).toBeNull();
+    expect(back.toISOString()).toBe(hallAt("2026-11-05", 18, 30).toISOString());
+
+    jest.setSystemTime(hallAt("2026-11-05", 19, 0));
+    const nextLeave = proposalLeave(artifactHours);
+    const nextBack = proposalReturn(artifactHours);
+    expect(hallDay(nextLeave)).toBe("2026-11-06");
+    expect(hallDay(nextBack)).toBe("2026-11-06");
+    expect(nextLeave.toISOString()).toBe(hallAt("2026-11-06", 6, 0).toISOString());
+    expect(nextBack.toISOString()).toBe(hallAt("2026-11-06", 18, 30).toISOString());
+  });
+
+  it("proposes late-night Leave and Back as future times on the same night", () => {
+    jest.setSystemTime(hallAt("2026-11-05", 20, 5));
+    const leave = proposalLateLeave();
+    const back = proposalLateReturn(leave);
+    expect(leave.getTime()).toBeGreaterThan(Date.now());
+    expect(back.getTime()).toBeGreaterThan(leave.getTime());
+    expect(hallDay(leave)).toBe("2026-11-05");
+    expect(hallDay(back) === "2026-11-05" || hallDay(back) === "2026-11-06").toBe(true);
   });
 
   it("follows a summer window that wraps the new year", () => {

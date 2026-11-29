@@ -32,7 +32,13 @@ import {
 } from "@/onboard-form";
 import { uploadOwnIdentityDocument } from "@/identity-document";
 import { passwordRulesMet } from "@/password-rules";
-import { identityStepError, signupRecovery } from "@/onboard-room";
+import {
+  SIGNUP_STEPS,
+  canShowSignupStep,
+  identityStepError,
+  signupContinueAction,
+  signupRecovery,
+} from "@/onboard-room";
 import type { PickOutcome } from "@/pick-upload";
 import { prepareUpload } from "@/prepare-upload";
 import { isRecord } from "@/json";
@@ -43,7 +49,6 @@ import { text } from "@/theme/text";
 
 const STEP_MS = 220;
 const PAUSE_MS = 600;
-const STEPS = [0, 1, 2, 3];
 
 type RoomOption = {
   id: string;
@@ -345,7 +350,7 @@ export default function OnboardScreen() {
 
   const showStep = useCallback(
     (next: number) => {
-      if (next === stepRef.current || next < 0 || next > 2) {
+      if (!canShowSignupStep(next, stepRef.current)) {
         return;
       }
       stepRef.current = next;
@@ -440,7 +445,7 @@ export default function OnboardScreen() {
 
   const acceptIdentity = useCallback(async (source: Parameters<typeof prepareUpload>[0]) => {
     setBusy(true);
-    const prepared = await prepareUpload(source);
+    const prepared = await prepareUpload(source, "identity");
     setBusy(false);
     if (!prepared.ok) {
       setError(prepared.message);
@@ -776,7 +781,7 @@ export default function OnboardScreen() {
   const blockNote = choiceAttempt && block === null ? "Choose a block" : null;
   const roomNote = roomFull ?? (choiceAttempt && room === null ? "Choose a room" : null);
   const courseNote = choiceAttempt && !isCourse(course) ? "Choose a course" : null;
-  const action = step < 3 ? "Continue" : "Sign up";
+  const action = signupContinueAction(step) === "submit" ? "Sign up" : "Continue";
 
   const person = (
     <View style={styles.fields}>
@@ -971,7 +976,7 @@ export default function OnboardScreen() {
       <Pressable style={styles.dismiss} onPress={dismissOpenChoice}>
       <View style={styles.progress}>
         <View style={styles.track}>
-          {STEPS.map((index) => (
+          {SIGNUP_STEPS.map((index) => (
             <View
               key={index}
               style={[
@@ -982,13 +987,15 @@ export default function OnboardScreen() {
           ))}
         </View>
         <View style={styles.hits}>
-          {STEPS.map((index) => (
+          {SIGNUP_STEPS.map((index) => (
             <Pressable
               key={index}
               style={styles.hit}
               accessibilityRole="button"
               accessibilityLabel={
-                index === step ? `Step ${index + 1} of 4, current` : `Step ${index + 1} of 4`
+                index === step
+                  ? `Step ${index + 1} of ${SIGNUP_STEPS.length}, current`
+                  : `Step ${index + 1} of ${SIGNUP_STEPS.length}`
               }
               accessibilityState={{ selected: index === step }}
               onPress={() => {
@@ -1006,7 +1013,7 @@ export default function OnboardScreen() {
             style={[
               styles.row,
               {
-                width: paneWidth > 0 ? paneWidth * STEPS.length : undefined,
+                width: paneWidth > 0 ? paneWidth * SIGNUP_STEPS.length : undefined,
                 transform: [{ translateX: offset }],
               },
             ]}
@@ -1023,7 +1030,7 @@ export default function OnboardScreen() {
           label={action}
           disabled={busy}
           onPress={() => {
-            if (step < 3) {
+            if (signupContinueAction(step) === "advance") {
               advance();
               return;
             }
