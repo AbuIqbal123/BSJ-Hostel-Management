@@ -6,11 +6,18 @@ import {
   QUALITY_FLOOR,
   QUALITY_START,
   TARGET_UPLOAD_BYTES,
+  cacheFileName,
   qualitySteps,
   uploadDecision,
 } from "@/prepare-upload";
 
 describe("prepare upload", () => {
+  it("gives each prepared file a distinct cache name so a replace refreshes the preview", () => {
+    expect(cacheFileName("receipt.jpg", 1000, 0.1)).not.toBe(cacheFileName("receipt.jpg", 2000, 0.2));
+    expect(cacheFileName("receipt.jpg", 1000, 0.1)).toMatch(/receipt\.jpg$/);
+    expect(cacheFileName("desk.pdf", 1000, 0.1)).toMatch(/desk\.pdf$/);
+  });
+
   it("aims under 1.5 MiB and starts at quality 0.8 with a readable floor", () => {
     expect(TARGET_UPLOAD_BYTES).toBe(Math.floor(1.5 * 1024 * 1024));
     expect(TARGET_UPLOAD_BYTES).toBeLessThan(MAX_EVIDENCE_BYTES);

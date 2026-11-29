@@ -58,7 +58,12 @@ export function DocumentUploadControl({
         onPress={open}
       />
       {previewUri ? (
-        <Image source={{ uri: previewUri }} style={styles.preview} accessibilityIgnoresInvertColors />
+        <Image
+          key={previewUri}
+          source={{ uri: previewUri }}
+          style={styles.preview}
+          accessibilityIgnoresInvertColors
+        />
       ) : null}
       {fileName ? (
         <Text style={[text.field, { color: colors.inkSoft }]}>{fileName}</Text>
