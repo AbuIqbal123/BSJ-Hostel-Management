@@ -161,8 +161,23 @@ describe("ordinary hours from hall settings", () => {
     const next = notBefore(leave, null);
     expect(next).not.toBeNull();
     expect(hallDay(next!)).toBe("2026-11-06");
-    expect(next!.toISOString()).toBe(proposalReturn(artifactHours, leave).toISOString());
+    expect(next!.toISOString()).toBe(hallAt("2026-11-06", 18, 30).toISOString());
     expect(returnNote(leave, next, artifactHours)).toBeNull();
+    forgetOrdinaryHours();
+  });
+
+  it("keeps unset Back on the Leave day in the last half-hour", () => {
+    rememberOrdinaryHours(artifactHours);
+    jest.setSystemTime(hallAt("2026-11-05", 18, 5));
+    const leave = hallAt("2026-11-05", 18, 10);
+    const next = notBefore(leave, null);
+    expect(next).not.toBeNull();
+    expect(hallDay(next!)).toBe("2026-11-05");
+    expect(next!.toISOString()).toBe(hallAt("2026-11-05", 18, 30).toISOString());
+    expect(returnNote(leave, next, artifactHours)).toBeNull();
+    // Empty chips still pair on the next day; notBefore must not follow that roll.
+    expect(hallDay(proposalLeave(artifactHours))).toBe("2026-11-06");
+    expect(hallDay(proposalReturn(artifactHours))).toBe("2026-11-06");
     forgetOrdinaryHours();
   });
 });

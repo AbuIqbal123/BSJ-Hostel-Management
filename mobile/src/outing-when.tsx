@@ -161,23 +161,9 @@ export function proposalLeave(hours: OrdinaryHours | null, daySource: Date = hal
   return ordinaryStart(hours, shiftHallDay(daySource, 1));
 }
 
-/** Ordinary end on this hall day, rolled forward when that instant is already past. */
+/** Ordinary end on the same hall day that `proposalLeave` would pick. */
 export function proposalReturn(hours: OrdinaryHours | null, daySource: Date = hallNow()): Date {
-  const now = hallNow();
-  let day = daySource;
-  for (let i = 0; i < 3; i += 1) {
-    const end = ordinaryEnd(hours, day);
-    if (end.getTime() > now.getTime()) {
-      const start = ordinaryStart(hours, day);
-      // Keep paired with proposalLeave: same-day Back only when Leave can still
-      // land strictly before the ordinary end.
-      if (start.getTime() > now.getTime() || soonWithin(now, end).getTime() < end.getTime()) {
-        return end;
-      }
-    }
-    day = shiftHallDay(day, 1);
-  }
-  return ordinaryEnd(hours, shiftHallDay(daySource, 1));
+  return ordinaryEnd(hours, proposalLeave(hours, daySource));
 }
 
 /** Late-night Leave at: the next half-hour ahead (ordinary hours do not apply). */
@@ -194,9 +180,10 @@ export function proposalLateReturn(leave: Date): Date {
 
 export function notBefore(floor: Date, current: Date | null): Date | null {
   const hours = readOrdinaryHoursCache();
-  const base = current ?? proposalReturn(hours, floor);
+  // Unset Back stays on the Leave day (ordinary end), even in the last half-hour.
+  // Do not use proposalReturn here: that rolls with empty Leave chips.
+  const base = current ?? ordinaryEnd(hours, floor);
   if (hallDay(base) >= hallDay(floor)) {
-    // When Back by is still unset, keep the ordinary-end proposal on the Leave day.
     return current ?? base;
   }
   return withHallDay(floor, base);
