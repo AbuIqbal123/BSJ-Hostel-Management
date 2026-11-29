@@ -137,6 +137,24 @@ export function readOutRows(value: unknown): OutRow[] {
   });
 }
 
+/** Late ids stay on the late list. A late permission row is not also permission.
+ * Ordinary is the outside list minus late ids and minus on-time permission ids.
+ */
+export function splitOutLists(outside: OutRow[], late: OutRow[], permission: OutRow[]): {
+  late: OutRow[];
+  ordinary: OutRow[];
+  permission: OutRow[];
+} {
+  const lateIds = new Set(late.map((row) => row.id));
+  const stillOnTime = permission.filter((row) => !lateIds.has(row.id));
+  const onTimeIds = new Set(stillOnTime.map((row) => row.id));
+  return {
+    late,
+    ordinary: outside.filter((row) => !lateIds.has(row.id) && !onTimeIds.has(row.id)),
+    permission: stillOnTime,
+  };
+}
+
 export type PermissionReview = {
   id: string;
   residentId: string;
