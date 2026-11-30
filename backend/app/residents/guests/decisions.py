@@ -487,24 +487,6 @@ def depart_guest_stay(
     return rows[0] if rows else None
 
 
-def depart_approved_guest_stay(
-    connection: sqlite3.Connection,
-    *,
-    guest_stay_id: str,
-    departed_at: str,
-    departed_recorded_by: str,
-    updated_at: str,
-) -> sqlite3.Row | None:
-    """Alias kept for callers; same as depart_guest_stay."""
-    return depart_guest_stay(
-        connection,
-        guest_stay_id=guest_stay_id,
-        departed_at=departed_at,
-        departed_recorded_by=departed_recorded_by,
-        updated_at=updated_at,
-    )
-
-
 def refresh_pending_guest_approvals_for_room(
     connection: sqlite3.Connection,
     *,
