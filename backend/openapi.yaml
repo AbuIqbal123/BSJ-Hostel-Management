@@ -23,8 +23,10 @@ info:
 
     The caller sends an access token as `Authorization: Bearer`, except on
     `GET /health`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, and
-    `POST /api/v1/auth/onboard`. `POST /api/v1/admin/sms/guest-digest` also
+    `POST /api/v1/auth/onboard`.     `POST /api/v1/admin/sms/guest-digest` also
     accepts `SMS_DIGEST_TOKEN` as that bearer when the secret is set.
+    `POST /api/v1/internal/late-notices` accepts `INTERNAL_CRON_TOKEN` as that
+    bearer (or `X-Internal-Cron-Token`) when the secret is set.
 
     Access tokens last 15 minutes. Refresh tokens last 30 days. An access token
     whose `ver` claim does not match the account's `token_version` is refused
@@ -41,11 +43,12 @@ info:
     A resident username is the enrolment number.
 
     A resident with no identity-document blob receives 403 `identity_document_required`
-    on every `/api/v1/me/` route except `POST /api/v1/me/identity-document` and
-    `GET /api/v1/me/identity-document`. `GET /api/v1/me/identity-document/file` stays
-    closed until the blob exists. Sign-in, refresh, logout, `GET /api/v1/auth/me`,
-    change-password, onboard, and `/api/v1/devices` are outside that gate. A warden
-    or the provost may store and download the file. Gate staff may not.
+    on every `/api/v1/me/` route except `POST /api/v1/me/identity-document`,
+    `GET /api/v1/me/identity-document`, and `POST /api/v1/me/account/delete`.
+    `GET /api/v1/me/identity-document/file` stays closed until the blob exists.
+    Sign-in, refresh, logout, `GET /api/v1/auth/me`, change-password, onboard, and
+    `/api/v1/devices` are outside that gate. A warden or the provost may store and
+    download the file. Gate staff may not.
 
     Stored state and lifecycles live in `docs/database/database.md`. This file does not
     repeat the column list. The reading copy of this contract is `docs/api/api.md`.
@@ -4439,6 +4442,52 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /api/v1/internal/late-notices:
+    post:
+      tags: [Operations]
+      operationId: post_internal_late_notices
+      summary: Run late notices and guest evidence retention
+      description: |
+        Caller: `Authorization: Bearer` set to `INTERNAL_CRON_TOKEN`, or the same
+        value in `X-Internal-Cron-Token`. The secret is compared in constant time.
+        When the secret is empty every caller is refused. Idempotent and safe to
+        run concurrently: records due late guardian SMS/push the same way as a
+        register read, then deletes guest identity and payment evidence blobs for
+        stays that ended (`departed`, `rejected`, or `cancelled`) at least
+        `GUEST_EVIDENCE_RETENTION_DAYS` ago (default 90). Stay metadata and audit
+        rows stay. GitHub Actions calls this every 10 minutes so a Fly machine
+        with `min_machines_running = 0` still wakes. Register-triggered late
+        notices stay. Guest-digest cron stays separate and off.
+      responses:
+        "200":
+          description: Late notices considered and retention purge counted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [late_notices, purged]
+                additionalProperties: false
+                properties:
+                  late_notices:
+                    type: string
+                    enum: [ok]
+                  purged:
+                    type: object
+                    required: [stays, identity_blobs, payment_blobs]
+                    additionalProperties: false
+                    properties:
+                      stays:
+                        type: integer
+                        minimum: 0
+                      identity_blobs:
+                        type: integer
+                        minimum: 0
+                      payment_blobs:
+                        type: integer
+                        minimum: 0
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 
   /api/v1/admin/audit/export:
     get:

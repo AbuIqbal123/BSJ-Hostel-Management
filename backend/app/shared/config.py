@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     sms_driver: str = "mock"
     # Optional bearer for POST /api/v1/admin/sms/guest-digest. Empty means provost only.
     sms_digest_token: str = ""
+    # Shared secret for POST /api/v1/internal/late-notices (GitHub Actions schedule).
+    # Empty refuses every caller. Set as a Fly secret and a GitHub Actions secret.
+    internal_cron_token: str = ""
+    # Days after a guest stay ends before identity and payment evidence blobs are deleted.
+    guest_evidence_retention_days: int = 90
     push_driver: str = "mock"
     expo_access_token: str = ""
     app_secret_key: str = ""

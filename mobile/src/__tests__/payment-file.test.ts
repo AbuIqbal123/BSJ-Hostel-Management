@@ -11,6 +11,7 @@ import {
   evidenceKind,
   lockCopy,
   paymentLabel,
+  paymentUploadControl,
   paymentsListPath,
   pdfDecision,
   readPaymentStay,
@@ -48,6 +49,19 @@ describe("payment file rules", () => {
     );
     expect(evidenceKind("application/msword", "note.doc")).toBe("unsupported");
     expect(NOTE_REQUIRED).toBe("A note is required to mark this paid");
+  });
+
+  it("leaves receipt preview and filename on the sheet, not the upload control", () => {
+    expect(paymentUploadControl(false)).toEqual({
+      label: "Add receipt",
+      fileName: null,
+      previewUri: null,
+    });
+    expect(paymentUploadControl(true)).toEqual({
+      label: "Replace receipt",
+      fileName: null,
+      previewUri: null,
+    });
   });
 
   it("shows paid or unpaid, and locks payment after arrival or on a closed stay", () => {

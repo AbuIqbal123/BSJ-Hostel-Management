@@ -1,4 +1,5 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it, jest } from "@jest/globals";
+import { Image } from "react-native";
 
 import { MAX_EVIDENCE_BYTES, PDF_TOO_LARGE } from "@/payment-file";
 import {
@@ -8,6 +9,7 @@ import {
   TARGET_UPLOAD_BYTES,
   cacheFileName,
   qualitySteps,
+  readImageSize,
   uploadDecision,
 } from "@/prepare-upload";
 
@@ -61,5 +63,26 @@ describe("prepare upload", () => {
     expect(PDF_TOO_LARGE).toBe(
       "That file is too large. Take a photo of the receipt instead or choose a smaller PDF.",
     );
+  });
+
+  it("reads size for a file-picker JPEG so prepareUpload does not refuse 0x0", async () => {
+    const getSize = jest.spyOn(Image, "getSize").mockImplementation((uri, success) => {
+      expect(uri).toBe("file:///cache/picked.jpg");
+      success(1200, 900);
+    });
+    await expect(readImageSize("file:///cache/picked.jpg")).resolves.toEqual({
+      width: 1200,
+      height: 900,
+    });
+    expect(uploadDecision("jpeg", 1200, 900).action).toBe("jpeg");
+    getSize.mockRestore();
+  });
+
+  it("refuses only when image size cannot be read", async () => {
+    const getSize = jest.spyOn(Image, "getSize").mockImplementation((_uri, _success, failure) => {
+      failure?.(new Error("unreadable"));
+    });
+    await expect(readImageSize("file:///missing.jpg")).resolves.toBeNull();
+    getSize.mockRestore();
   });
 });

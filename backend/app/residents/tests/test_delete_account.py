@@ -132,6 +132,44 @@ def test_resident_deletes_her_account(database_path: Path) -> None:
         assert live == 0
 
 
+def test_resident_without_identity_document_can_delete(
+    database_path: Path,
+) -> None:
+    """Self-delete must stay open before she uploads an identity document."""
+    from app.main import app
+    from app.shared.auth.tests.test_onboard import issue_rooms
+
+    with TestClient(app) as client:
+        issue_rooms(database_path)
+        created = client.post(
+            "/api/v1/auth/onboard",
+            json={
+                "full_name": "No Document Yet",
+                "enrolment_number": "24-GLLB-901",
+                "password": role_credential("onboard-delete"),
+                "course": "B.A. LL.B. (Hons.)",
+                "phone": "+919811119901",
+                "block_id": "d032aad6-a203-5ea0-ba9a-3a9257edbfc8",
+                "room_id": "d4400000-0000-4000-8000-000000000204",
+                "guardian_name": "Guardian",
+                "guardian_phone": "+919876543210",
+            },
+        )
+        assert created.status_code == 201
+        signed_in = client.post(
+            "/api/v1/auth/login",
+            json=_login_body("24-GLLB-901", role_credential("onboard-delete")),
+        )
+        assert signed_in.status_code == 200
+        token = signed_in.json()["access_token"]
+        deleted = client.post(
+            "/api/v1/me/account/delete",
+            json=_delete_body(role_credential("onboard-delete")),
+            headers=bearer(token),
+        )
+        assert deleted.status_code == 204
+
+
 def test_delete_is_refused_while_she_is_outside(
     database_path: Path,
 ) -> None:

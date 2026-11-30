@@ -31,6 +31,7 @@ from app.shared.auth.roles import GATE, require_roles
 from app.shared.auth.routes import Account, ConnectionDep
 from app.shared.db import hall_settings
 from app.shared.errors import ApiError
+from app.shared.presence import move_presence
 from app.staff.gate.records import (
     GateActivityPage,
     list_gate_activity,
@@ -221,13 +222,12 @@ def _record_ordinary_exit(
         outing_id=outing_id,
         fields={"exited_at": now_text, "exit_recorded_by": account.id},
     )
-    connection.execute(
-        """
-        UPDATE residents
-        SET presence = 'outside', updated_at = ?
-        WHERE user_id = (SELECT resident_id FROM outings WHERE id = ?)
-        """,
-        (now_text, outing_id),
+    move_presence(
+        connection,
+        outing_id=outing_id,
+        from_presence="inside",
+        to_presence="outside",
+        updated_at=now_text,
     )
     record_outing(
         connection,
@@ -291,13 +291,12 @@ def _open_permission_exit(
         updated_at=now_text,
         permission_id=permission["id"],
     )
-    connection.execute(
-        """
-        UPDATE residents
-        SET presence = 'outside', updated_at = ?
-        WHERE user_id = ?
-        """,
-        (now_text, resident_id),
+    move_presence(
+        connection,
+        user_id=resident_id,
+        from_presence="inside",
+        to_presence="outside",
+        updated_at=now_text,
     )
     record_outing(
         connection,
@@ -331,13 +330,12 @@ def _record_return(
         outing_id=outing_id,
         fields={"returned_at": now_text, "return_recorded_by": account.id},
     )
-    connection.execute(
-        """
-        UPDATE residents
-        SET presence = 'inside', updated_at = ?
-        WHERE user_id = (SELECT resident_id FROM outings WHERE id = ?)
-        """,
-        (now_text, outing_id),
+    move_presence(
+        connection,
+        outing_id=outing_id,
+        from_presence="outside",
+        to_presence="inside",
+        updated_at=now_text,
     )
     if permission_id is not None:
         move_permissions(

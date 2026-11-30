@@ -27,10 +27,15 @@ export function offerDocumentSource(handlers: DocumentSourceHandlers): void {
     );
     return;
   }
-  Alert.alert("Upload document", undefined, [
-    { text: "Take a photo", onPress: handlers.takePhoto },
-    { text: "Choose a photo", onPress: handlers.choosePhoto },
-    { text: "Choose a file", onPress: handlers.chooseFile },
-    { text: "Cancel", style: "cancel" },
-  ]);
+  // Android shows at most three Alert buttons; Cancel is the system dismiss.
+  Alert.alert(
+    "Upload document",
+    undefined,
+    [
+      { text: "Take a photo", onPress: handlers.takePhoto },
+      { text: "Choose a photo", onPress: handlers.choosePhoto },
+      { text: "Choose a file", onPress: handlers.chooseFile },
+    ],
+    { cancelable: true },
+  );
 }

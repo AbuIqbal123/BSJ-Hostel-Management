@@ -46,6 +46,22 @@ export function paymentLabel(status: "paid" | "unpaid"): "Paid" | "Not paid" {
 }
 
 /**
+ * Sheet owns the receipt image and filename. The upload control only opens the
+ * picker, so it must not get previewUri or fileName or the preview appears twice.
+ */
+export function paymentUploadControl(hasDraft: boolean): {
+  label: string;
+  fileName: null;
+  previewUri: null;
+} {
+  return {
+    label: hasDraft ? "Replace receipt" : "Add receipt",
+    fileName: null,
+    previewUri: null,
+  };
+}
+
+/**
  * Staff Guest payments list path for `GET /api/v1/guest-stays`.
  * Do not send `bucket=approved`: `approved` is a stay status, not a GuestBucket.
  * Omitting `bucket` returns every non-terminal stay (pending and approved included).

@@ -23,6 +23,7 @@ import {
   evidenceKind,
   lockCopy,
   paymentLabel,
+  paymentUploadControl,
   paymentsListPath,
   readPaymentPage,
   readPaymentStay,
@@ -386,9 +387,7 @@ function PaymentDetail({ id }: { id: string }) {
           {locked ? null : (
             <>
               <DocumentUploadControl
-                label="Add receipt"
-                fileName={draft?.name ?? null}
-                previewUri={draft?.preview ? draft.uri : null}
+                {...paymentUploadControl(Boolean(draft))}
                 disabled={busy}
                 cameraDenied="Allow the camera in Settings to photograph a receipt"
                 libraryDenied="Allow photos in Settings to choose a receipt"

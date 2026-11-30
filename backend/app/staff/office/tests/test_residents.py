@@ -460,6 +460,117 @@ def test_list_hides_deleted_accounts_not_usernames(
         assert after.json()["total"] == 0
 
 
+def test_room_move_auto_approves_when_office_already_said_yes(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PATCH host into an empty room after office yes: stay becomes approved."""
+    from app.main import app
+    from app.residents.guests.decisions import apply_decision
+    from app.shared import clock
+    from app.shared.auth.security import hash_password
+
+    roommate_id = "b22de000-0000-4000-8000-000000000012"
+    empty_room = "d4400000-0000-4000-8000-000000000006"
+    stay_id = "aa220000-0000-4000-8000-0000000000a1"
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        issue_people(database_path)
+        connection = sqlite3.connect(database_path)
+        try:
+            connection.execute("PRAGMA foreign_keys=ON;")
+            connection.execute(
+                """
+                INSERT INTO rooms (id, block_id, number, label, bed_count, is_active)
+                VALUES (?, ?, '206', 'B-206', 2, 1)
+                """,
+                (empty_room, BLOCK_B),
+            )
+            connection.execute(
+                """
+                INSERT INTO users (
+                  id, role, username, full_name, password_hash, status, created_at, updated_at
+                ) VALUES (?, 'resident', '24-BA-014', 'Zaynab Ali', ?, 'active', ?, ?)
+                """,
+                (roommate_id, hash_password(role_credential("roommate")), CREATED, CREATED),
+            )
+            connection.execute(
+                """
+                INSERT INTO residents (
+                  user_id, enrolment_number, course, room_id, guardian_name, guardian_phone,
+                  qr_token, presence, created_at, updated_at
+                ) VALUES (?, '24-BA-014', 'B.A.', ?, 'Imran Ali', '+919876543212', ?, 'inside', ?, ?)
+                """,
+                (roommate_id, ROOM_B204, "bsj:v1:roommate", CREATED, CREATED),
+            )
+            connection.execute(
+                """
+                INSERT INTO guest_stays (
+                  id, host_resident_id, guest_name, relation, guest_start_date, guest_end_date, reason,
+                  status, payment_status, created_at, updated_at
+                ) VALUES (
+                  ?, ?, 'Amina Yusuf', 'Cousin', '2026-10-10', '2026-10-12', 'Family visit.',
+                  'pending', 'unpaid', ?, ?
+                )
+                """,
+                (stay_id, AISHA_ID, CREATED, CREATED),
+            )
+            apply_decision(
+                connection,
+                guest_stay_id=stay_id,
+                actor_user_id=PROVOST_ID,
+                role="provost",
+                decision="approved",
+                note=None,
+                now_text=CREATED,
+            )
+            assert (
+                connection.execute(
+                    "SELECT status FROM guest_stays WHERE id = ?",
+                    (stay_id,),
+                ).fetchone()[0]
+                == "pending"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        provost = sign_in(client, "provost.halima", role_credential("provost"))
+        moved = client.patch(
+            f"/api/v1/admin/residents/{AISHA_ID}",
+            headers={"Authorization": f"Bearer {provost['access_token']}"},
+            json={"room_id": empty_room},
+        )
+        assert moved.status_code == 200
+        assert moved.json()["room_id"] == empty_room
+
+        connection = sqlite3.connect(database_path)
+        connection.row_factory = sqlite3.Row
+        try:
+            stay = connection.execute(
+                "SELECT status FROM guest_stays WHERE id = ?",
+                (stay_id,),
+            ).fetchone()
+            assert stay["status"] == "approved"
+            audit = connection.execute(
+                """
+                SELECT action FROM audit_log
+                WHERE entity_id = ? AND action = 'guest_stay.approved'
+                """,
+                (stay_id,),
+            ).fetchone()
+            assert audit is not None
+            notice = connection.execute(
+                """
+                SELECT kind, decision FROM resident_notifications
+                WHERE record_id = ? AND resident_id = ?
+                """,
+                (stay_id, AISHA_ID),
+            ).fetchone()
+            assert tuple(notice) == ("guest_stay_decided", "approved")
+        finally:
+            connection.close()
+
+
 def test_old_hall_pass_is_refused_after_reissue(
     database_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

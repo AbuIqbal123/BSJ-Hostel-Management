@@ -64,6 +64,7 @@ from app.staff.office.password_routes import router as office_password_router
 from app.staff.office.audit_routes import router as office_audit_router
 from app.staff.office.sms_routes import router as office_sms_router
 from app.staff.office.export_routes import router as office_export_router
+from app.shared.internal_routes import router as internal_router
 
 SPEC_PATH = Path(__file__).resolve().parent.parent / "openapi.yaml"
 DOCUMENTATION_PATHS = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
@@ -95,6 +96,7 @@ ROUTERS = (
     office_audit_router,
     office_sms_router,
     office_export_router,
+    internal_router,
 )
 
 
@@ -137,19 +139,27 @@ def ensure_routes_documented(app: FastAPI, spec: dict) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Settings and Sentry start here so `import app.main` needs no secrets.
+    # get_settings() still refuses to start without a valid APP_SECRET_KEY.
+    get_settings()
+    init_observability()
     ensure_routes_documented(app, load_spec())
     migrate()
     yield
 
 
-init_observability()
-app = FastAPI(lifespan=lifespan, docs_url="/docs", redoc_url="/redoc")
-for router in ROUTERS:
-    app.include_router(router)
-app.add_exception_handler(ApiError, api_error_handler)
-app.add_exception_handler(RequestValidationError, validation_error_handler)
-app.add_exception_handler(HTTPException, http_exception_handler)
-app.add_exception_handler(Exception, unhandled_exception_handler)
+def create_app() -> FastAPI:
+    application = FastAPI(lifespan=lifespan, docs_url="/docs", redoc_url="/redoc")
+    for router in ROUTERS:
+        application.include_router(router)
+    application.add_exception_handler(ApiError, api_error_handler)
+    application.add_exception_handler(RequestValidationError, validation_error_handler)
+    application.add_exception_handler(HTTPException, http_exception_handler)
+    application.add_exception_handler(Exception, unhandled_exception_handler)
+    return application
+
+
+app = create_app()
 
 
 @app.get("/health", response_model=Health, response_model_exclude_none=True)
