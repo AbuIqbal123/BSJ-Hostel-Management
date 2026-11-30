@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 from app.shared.db import INTEGRITY_ERRORS
+from app.shared.status_moves import TransitionRefused as TransitionRefused
+from app.shared.status_moves import move_status
 
 StayStatus = Literal["pending", "approved", "rejected"]
 
@@ -39,15 +41,6 @@ _GUEST_FIELDS = frozenset(
     }
 )
 _GUEST_RETURNING = "id, guest_name, status"
-
-
-class TransitionRefused(Exception):
-    """This from/to pair is not an allowed guest-stay move."""
-
-    def __init__(self, from_status: str, to_status: str) -> None:
-        self.from_status = from_status
-        self.to_status = to_status
-        super().__init__(f"{from_status} -> {to_status}")
 
 
 class DuplicateDecisionError(Exception):
@@ -373,48 +366,34 @@ def move_guest_stays(
     fields: Mapping[str, object] | None = None,
 ) -> list[sqlite3.Row]:
     """Set status where the stay is still one of from_statuses."""
-    sources = tuple(from_statuses)
-    if not sources:
-        raise ValueError("from_statuses is empty")
     if guest_stay_id is None and host_resident_id is None:
         raise ValueError("guest_stay_id or host_resident_id")
-    for source in sources:
-        if (source, to_status) not in ALLOWED_GUEST_TRANSITIONS:
-            raise TransitionRefused(source, to_status)
-    assignments = dict(fields or {})
-    if set(assignments) - _GUEST_FIELDS:
-        raise ValueError("unknown column")
-    set_sql = ["status = ?", "updated_at = ?"]
-    params: list[object] = [to_status, updated_at]
-    for name in sorted(assignments):
-        set_sql.append(f"{name} = ?")
-        params.append(assignments[name])
-    where = [f"status IN ({', '.join('?' for _ in sources)})"]
-    params.extend(sources)
+    match: list[tuple[str, object]] = []
     if guest_stay_id is not None:
-        where.append("id = ?")
-        params.append(guest_stay_id)
+        match.append(("id = ?", guest_stay_id))
     if host_resident_id is not None:
-        where.append("host_resident_id = ?")
-        params.append(host_resident_id)
+        match.append(("host_resident_id = ?", host_resident_id))
+    conditions: list[str] = []
     if require_arrived:
-        where.append("arrived_at IS NOT NULL")
+        conditions.append("arrived_at IS NOT NULL")
     if require_not_arrived:
-        where.append("arrived_at IS NULL")
+        conditions.append("arrived_at IS NULL")
     if require_not_departed:
-        where.append("departed_at IS NULL")
+        conditions.append("departed_at IS NULL")
     if require_paid:
-        where.append("payment_status = 'paid'")
-    return list(
-        connection.execute(
-            f"""
-            UPDATE guest_stays
-            SET {", ".join(set_sql)}
-            WHERE {" AND ".join(where)}
-            RETURNING {_GUEST_RETURNING}
-            """,
-            params,
-        ).fetchall()
+        conditions.append("payment_status = 'paid'")
+    return move_status(
+        connection,
+        table="guest_stays",
+        allowed=ALLOWED_GUEST_TRANSITIONS,
+        settable=_GUEST_FIELDS,
+        returning=_GUEST_RETURNING,
+        from_statuses=from_statuses,
+        to_status=to_status,
+        updated_at=updated_at,
+        match=match,
+        conditions=conditions,
+        fields=fields,
     )
 
 
