@@ -9,6 +9,10 @@ def test_scrub_message_redacts_key_value_secrets() -> None:
     assert scrub_message("token=abc123 and password: hunter2") == (
         "token=[redacted] and password: [redacted]"
     )
+    assert scrub_message("Authorization: Bearer abc.def.ghi") == (
+        "Authorization: [redacted]"
+    )
+    assert "abc.def.ghi" not in scrub_message("authorization=Bearer abc.def.ghi")
     assert scrub_message("plain text") == "plain text"
 
 

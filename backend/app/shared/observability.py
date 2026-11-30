@@ -11,8 +11,9 @@ import re
 from typing import Any
 
 # key=value or key: value shapes that must never leave the process.
+# Authorization: Bearer <token> keeps both words in the redacted span.
 _SECRET_PAIR = re.compile(
-    r"(?i)\b(password|passwd|secret|token|authorization|api[_-]?key|app_secret_key)\b\s*([=:])\s*\S+"
+    r"(?i)\b(password|passwd|secret|token|authorization|api[_-]?key|app_secret_key)\b\s*([=:])\s*(?:Bearer\s+\S+|\S+)"
 )
 
 
