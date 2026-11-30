@@ -30,6 +30,7 @@ import { paymentLabel } from "@/payment-file";
 import { guestLine } from "@/requests";
 import { paramText } from "@/route-param";
 import { useSession, type GuestStay, type GuestStayCard } from "@/session";
+import { UNREACHABLE_MESSAGE } from "@/network-state";
 import { useDark } from "@/theme/appearance";
 import { useHallColors } from "@/theme/colors";
 import { EASE_OUT } from "@/theme/motion";
@@ -250,7 +251,7 @@ function GuestForm({ existing }: { existing?: GuestStay }) {
       const created = await submitGuestStay(body);
       if (created.error || !created.id) {
         pending.current = false;
-        setError(created.error ?? "The hall could not be reached");
+        setError(created.error ?? UNREACHABLE_MESSAGE);
         return;
       }
       stayId = created.id;

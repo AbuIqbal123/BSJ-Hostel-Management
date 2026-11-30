@@ -24,6 +24,7 @@ import {
 } from "@/biometrics";
 import { pageQuery } from "@/list-page";
 import { errorMessage, hallFailure, hallFetch, type HallFailure } from "@/hall-http";
+import { transportMessage, UNREACHABLE_MESSAGE } from "@/network-state";
 import { isRecord } from "@/json";
 import { forgetAllScopedListCaches } from "@/list-cache";
 import { forgetOfficeSettings } from "@/office-settings-cache";
@@ -285,8 +286,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       await refreshBiometricState();
       return null;
-    } catch {
-      return "The hall could not be reached";
+    } catch (error) {
+      return transportMessage(error);
     }
   }, [refreshBiometricState]);
 
@@ -358,8 +359,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return null;
       }
       return await errorMessage(response);
-    } catch {
-      return "The hall could not be reached";
+    } catch (error) {
+      return transportMessage(error);
     }
   }, []);
 
@@ -374,8 +375,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return null;
       }
       return await errorMessage(response);
-    } catch {
-      return "The hall could not be reached";
+    } catch (error) {
+      return transportMessage(error);
     }
   }, []);
 
@@ -421,8 +422,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return null;
       }
       return await errorMessage(response);
-    } catch {
-      return "The hall could not be reached";
+    } catch (error) {
+      return transportMessage(error);
     }
   }, [endSession, refreshBiometricState]);
 
@@ -638,7 +639,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       const home = readResidentHome(await homeResponse.json());
       if (!home) {
-        return { error: "The hall could not be reached" };
+        return { error: UNREACHABLE_MESSAGE };
       }
       rememberOrdinaryHours(home.ordinaryHours);
       let approvedPermissions: HallPermission[] | null = null;
@@ -672,8 +673,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         approvedPermissions = null;
       }
       return { error: null, home: { ...home, approvedPermissions } };
-    } catch {
-      return { error: "The hall could not be reached" };
+    } catch (error) {
+      return { error: transportMessage(error) };
     }
   }, [authorized]);
 
@@ -710,12 +711,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const body: unknown = await response.json();
         const items = readHistory(body);
         if (!items) {
-          return { error: "The hall could not be reached" };
+          return { error: UNREACHABLE_MESSAGE };
         }
         const next = isRecord(body) && typeof body.next_cursor === "string" ? body.next_cursor : null;
         return { error: null, items, next };
-      } catch {
-        return { error: "The hall could not be reached" };
+      } catch (error) {
+        return { error: transportMessage(error) };
       }
     },
     [],
@@ -734,7 +735,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const items = readGuestPage(body);
       const total = readTotal(body);
       if (!items || total === null) {
-        return { error: "The hall could not be reached" };
+        return { error: UNREACHABLE_MESSAGE };
       }
       return { error: null, items, total };
     };
@@ -758,8 +759,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         pageOffset += page.items.length;
       } while (pageOffset < total);
       return { error: null, items, total };
-    } catch {
-      return { error: "The hall could not be reached" };
+    } catch (error) {
+      return { error: transportMessage(error) };
     }
   }, []);
 
@@ -783,7 +784,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const page = readGuestPage(body);
         const pageTotal = readTotal(body);
         if (!page || pageTotal === null) {
-          return { error: "The hall could not be reached" };
+          return { error: UNREACHABLE_MESSAGE };
         }
         if (offset === 0) {
           total = pageTotal;
@@ -795,8 +796,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         offset += page.length;
       } while (offset < total);
       return { error: null, items, total };
-    } catch {
-      return { error: "The hall could not be reached" };
+    } catch (error) {
+      return { error: transportMessage(error) };
     }
   }, []);
 
@@ -811,11 +812,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       const stay = readGuestStay(await response.json());
       if (!stay) {
-        return { error: "The hall could not be reached" };
+        return { error: UNREACHABLE_MESSAGE };
       }
       return { error: null, stay };
-    } catch {
-      return { error: "The hall could not be reached" };
+    } catch (error) {
+      return { error: transportMessage(error) };
     }
   }, []);
 
@@ -835,11 +836,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           created && typeof created === "object" && typeof (created as { id?: unknown }).id === "string"
             ? (created as { id: string }).id
             : null;
-        return { error: id ? null : "The hall could not be reached", id };
+        return { error: id ? null : UNREACHABLE_MESSAGE, id };
       }
       return { error: await errorMessage(response), id: null };
-    } catch {
-      return { error: "The hall could not be reached", id: null };
+    } catch (error) {
+      return { error: transportMessage(error), id: null };
     }
   }, []);
 
@@ -857,8 +858,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return null;
       }
       return await errorMessage(response);
-    } catch {
-      return "The hall could not be reached";
+    } catch (error) {
+      return transportMessage(error);
     }
   }, []);
 
@@ -879,8 +880,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return null;
       }
       return await errorMessage(response);
-    } catch {
-      return "The hall could not be reached";
+    } catch (error) {
+      return transportMessage(error);
     }
   }, []);
 
@@ -894,8 +895,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return null;
       }
       return await hallFailure(response);
-    } catch {
-      return { code: null, message: "The hall could not be reached" };
+    } catch (error) {
+      return { code: null, message: transportMessage(error) };
     }
   }, []);
 
@@ -910,11 +911,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       const pass = readHallPass(await response.json());
       if (!pass) {
-        return { error: "The hall could not be reached" };
+        return { error: UNREACHABLE_MESSAGE };
       }
       return { error: null, pass };
-    } catch {
-      return { error: "The hall could not be reached" };
+    } catch (error) {
+      return { error: transportMessage(error) };
     }
   }, []);
 
@@ -929,11 +930,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       const items = readDestinations(await response.json());
       if (!items) {
-        return { error: "The hall could not be reached" };
+        return { error: UNREACHABLE_MESSAGE };
       }
       return { error: null, items };
-    } catch {
-      return { error: "The hall could not be reached" };
+    } catch (error) {
+      return { error: transportMessage(error) };
     }
   }, []);
 
@@ -951,8 +952,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return null;
       }
       return await errorMessage(response);
-    } catch {
-      return "The hall could not be reached";
+    } catch (error) {
+      return transportMessage(error);
     }
   }, []);
 
@@ -970,8 +971,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return null;
       }
       return await errorMessage(response);
-    } catch {
-      return "The hall could not be reached";
+    } catch (error) {
+      return transportMessage(error);
     }
   }, []);
 
@@ -985,8 +986,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return null;
       }
       return await hallFailure(response);
-    } catch {
-      return { code: null, message: "The hall could not be reached" };
+    } catch (error) {
+      return { code: null, message: transportMessage(error) };
     }
   }, []);
 
@@ -1006,11 +1007,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const items = readPermissionPage(body);
       const total = readTotal(body);
       if (!items || total === null) {
-        return { error: "The hall could not be reached" };
+        return { error: UNREACHABLE_MESSAGE };
       }
       return { error: null, items, total };
-    } catch {
-      return { error: "The hall could not be reached" };
+    } catch (error) {
+      return { error: transportMessage(error) };
     }
   }, []);
 
@@ -1026,11 +1027,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       const permission = readPermission(await response.json());
       if (!permission) {
-        return { error: "The hall could not be reached" };
+        return { error: UNREACHABLE_MESSAGE };
       }
       return { error: null, permission };
-    } catch {
-      return { error: "The hall could not be reached" };
+    } catch (error) {
+      return { error: transportMessage(error) };
     }
   }, []);
 
@@ -1048,8 +1049,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return null;
       }
       return await errorMessage(response);
-    } catch {
-      return "The hall could not be reached";
+    } catch (error) {
+      return transportMessage(error);
     }
   }, []);
 
@@ -1070,8 +1071,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return null;
       }
       return await errorMessage(response);
-    } catch {
-      return "The hall could not be reached";
+    } catch (error) {
+      return transportMessage(error);
     }
   }, []);
 
@@ -1085,8 +1086,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return null;
       }
       return await hallFailure(response);
-    } catch {
-      return { code: null, message: "The hall could not be reached" };
+    } catch (error) {
+      return { code: null, message: transportMessage(error) };
     }
   }, []);
 
@@ -1108,8 +1109,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return null;
         }
         return await errorMessage(response);
-      } catch {
-        return "The hall could not be reached";
+      } catch (error) {
+        return transportMessage(error);
       }
     },
     [authorized, endSession, refreshBiometricState],
@@ -1119,7 +1120,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const error = (json as { error?: { code?: unknown; message?: unknown; details?: unknown } } | null)?.error;
     return {
       ok: false,
-      message: trimStop(typeof error?.message === "string" && error.message ? error.message : "The hall could not be reached"),
+      message: trimStop(typeof error?.message === "string" && error.message ? error.message : UNREACHABLE_MESSAGE),
       details:
         error?.details && typeof error.details === "object" ? (error.details as Record<string, unknown>) : null,
       code: typeof error?.code === "string" ? error.code : null,
@@ -1127,7 +1128,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   };
 
   const staffRequest = useCallback(async (path: string, body?: unknown, method?: "POST" | "PATCH" | "DELETE"): Promise<StaffReply> => {
-    const unreachable = { ok: false as const, message: "The hall could not be reached", details: null, code: null };
+    const unreachable = { ok: false as const, message: UNREACHABLE_MESSAGE, details: null, code: null };
     if (!sessionRef.current) {
       return { ...unreachable, message: "Sign in again" };
     }
@@ -1147,13 +1148,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return { ok: true, data: json };
       }
       return staffFailure(json);
-    } catch {
-      return unreachable;
+    } catch (error) {
+      return { ...unreachable, message: transportMessage(error) };
     }
   }, []);
 
   const staffText = useCallback(async (path: string): Promise<StaffReply> => {
-    const unreachable = { ok: false as const, message: "The hall could not be reached", details: null, code: null };
+    const unreachable = { ok: false as const, message: UNREACHABLE_MESSAGE, details: null, code: null };
     if (!sessionRef.current) {
       return { ...unreachable, message: "Sign in again" };
     }
@@ -1163,8 +1164,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return staffFailure(await readJson(response));
       }
       return { ok: true, data: await response.text() };
-    } catch {
-      return unreachable;
+    } catch (error) {
+      return { ...unreachable, message: transportMessage(error) };
     }
   }, []);
 
@@ -1173,7 +1174,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     file: StaffFile,
     fields?: { name?: string; extra?: Record<string, string> },
   ): Promise<StaffReply> => {
-    const unreachable = { ok: false as const, message: "The hall could not be reached", details: null, code: null };
+    const unreachable = { ok: false as const, message: UNREACHABLE_MESSAGE, details: null, code: null };
     if (!sessionRef.current) {
       return { ...unreachable, message: "Sign in again" };
     }
@@ -1190,13 +1191,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return { ok: true, data: json };
       }
       return staffFailure(json);
-    } catch {
-      return unreachable;
+    } catch (error) {
+      return { ...unreachable, message: transportMessage(error) };
     }
   }, [authorized]);
 
   const staffPreview = useCallback(async (path: string): Promise<StaffPreview> => {
-    const unreachable = { ok: false as const, message: "The hall could not be reached", code: null };
+    const unreachable = { ok: false as const, message: UNREACHABLE_MESSAGE, code: null };
     if (!sessionRef.current) {
       return { ...unreachable, message: "Sign in again" };
     }
@@ -1217,8 +1218,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       dest.create();
       dest.write(bytes);
       return { ok: true, uri: dest.uri, contentType };
-    } catch {
-      return unreachable;
+    } catch (error) {
+      return { ...unreachable, message: transportMessage(error) };
     }
   }, [authorized]);
 

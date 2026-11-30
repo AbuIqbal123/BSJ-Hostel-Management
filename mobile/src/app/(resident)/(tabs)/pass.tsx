@@ -5,6 +5,7 @@ import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ListError } from "@/components/list-state";
 import { SecureQr } from "@/components/secure-qr";
 import { formatWhen, formatWhenParts } from "@/format-when";
 import { useSession, type DestinationItem, type HallPass } from "@/session";
@@ -139,7 +140,7 @@ export default function HallPassScreen() {
   const { loadHallPass, loadDestinations } = useSession();
   const [pass, setPass] = useState<HallPass | null>(null);
   const [places, setPlaces] = useState<DestinationItem[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const loadHallPassRef = useRef(loadHallPass);
   loadHallPassRef.current = loadHallPass;
 
@@ -151,10 +152,10 @@ export default function HallPassScreen() {
       }
       if (result.error !== null) {
         setPass(null);
-        setFailed(true);
+        setLoadError(result.error);
         return;
       }
-      setFailed(false);
+      setLoadError(null);
       setPass(result.pass);
     });
     void loadDestinations().then((result) => {
@@ -235,9 +236,7 @@ export default function HallPassScreen() {
       ) : (
         <View style={[styles.stage, styles.waiting]}>
           {who}
-          {failed ? (
-            <Text accessibilityLiveRegion="polite" style={[text.error, styles.center, { color: colors.danger }]}>The pass didn't load</Text>
-          ) : null}
+          {loadError ? <ListError message={loadError} onRetry={load} /> : null}
           {empty ? (
             <Text style={[text.body, styles.center, { color: colors.inkSoft }]}>No pass right now</Text>
           ) : null}
