@@ -5,6 +5,18 @@ from __future__ import annotations
 from app.shared.observability import scrub_breadcrumb, scrub_event, scrub_message
 
 
+def test_scrub_message_redacts_auth_scheme_and_token() -> None:
+    assert scrub_message("Authorization: Basic dXNlcjpwYXNz") == (
+        "Authorization: [redacted]"
+    )
+    assert scrub_message("Authorization: token abc123") == (
+        "Authorization: [redacted]"
+    )
+    assert scrub_message("Authorization: Bearer abc.def.ghi") == (
+        "Authorization: [redacted]"
+    )
+
+
 def test_scrub_message_redacts_key_value_secrets() -> None:
     assert scrub_message("token=abc123 and password: hunter2") == (
         "token=[redacted] and password: [redacted]"

@@ -87,8 +87,8 @@ Copy this block for each test and fill every field.
 | Purpose | before_send and before_breadcrumb strip request bodies, cookies, Authorization, query strings, and user fields, and redact key=value secrets in messages. |
 | Actor | System job. |
 | Preconditions | None. |
-| Action | Scrub a message with token and password pairs. Scrub an event that carries user and request payloads. Scrub a breadcrumb with Authorization data. |
-| Expected response | Secret pairs become `[redacted]`. User and request payloads are removed. Breadcrumb data that looks like a request is cleared. |
+| Action | Scrub a message with token and password pairs. Scrub a message carrying an Authorization value with a Bearer, Basic, or token scheme. Scrub an event that carries user and request payloads. Scrub a breadcrumb with Authorization data. |
+| Expected response | Secret pairs become `[redacted]`. An Authorization value is fully redacted, scheme word and token together, so no credential survives. User and request payloads are removed. Breadcrumb data that looks like a request is cleared. |
 | Failure cases | Isolated: the live Sentry transport is not opened. |
 | Artifact | none |
 
