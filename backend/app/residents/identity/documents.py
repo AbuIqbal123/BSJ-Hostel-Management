@@ -224,10 +224,7 @@ def load_identity_file(
     meta = load_identity_metadata(connection, resident_user_id)
     if blob is None or meta is None:
         return None
-    content = blob["content"]
-    if isinstance(content, memoryview):
-        content = content.tobytes()
-    return bytes(content), meta.content_type
+    return documents.stored_bytes(blob["content"]), meta.content_type
 
 
 def clear_identity_document(connection: sqlite3.Connection, resident_user_id: str) -> None:

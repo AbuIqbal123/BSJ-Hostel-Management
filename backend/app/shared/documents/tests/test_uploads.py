@@ -9,11 +9,13 @@ from starlette.requests import Request
 from app.shared.documents import (
     MAX_UPLOAD_BYTES,
     MULTIPART_ALLOWANCE,
+    attachment_response,
     display_filename,
     extension_for,
     read_limited_multipart,
     read_limited_multipart_file,
     sniff_content_type,
+    stored_bytes,
 )
 from app.shared.errors import ApiError
 
@@ -290,3 +292,16 @@ def test_chunked_multipart_stops_once_the_file_passes_the_cap() -> None:
     assert refused.message == _TOO_LARGE
     assert refused.field == _FIELD
     assert cursor["i"] < len(pieces)
+
+
+def test_stored_bytes_and_attachment_response() -> None:
+    assert stored_bytes(memoryview(b"%PDF-1")) == b"%PDF-1"
+    assert stored_bytes(b"\xff\xd8\xff") == b"\xff\xd8\xff"
+    response = attachment_response(b"%PDF-1", "application/pdf", "identity-document-u1.pdf")
+    assert response.body == b"%PDF-1"
+    assert response.media_type == "application/pdf"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert (
+        response.headers["content-disposition"]
+        == 'attachment; filename="identity-document-u1.pdf"'
+    )

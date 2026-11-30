@@ -155,10 +155,7 @@ def load_guest_identity_file(
     meta = load_guest_identity(connection, guest_stay_id)
     if blob is None or meta is None:
         return None
-    content = blob["content"]
-    if isinstance(content, memoryview):
-        content = content.tobytes()
-    return bytes(content), meta.content_type
+    return documents.stored_bytes(blob["content"]), meta.content_type
 
 
 def download_name(guest_stay_id: str, content_type: str) -> str:
@@ -166,12 +163,6 @@ def download_name(guest_stay_id: str, content_type: str) -> str:
 
 
 def identity_file_response(content: bytes, content_type: str, guest_stay_id: str) -> Response:
-    filename = download_name(guest_stay_id, content_type)
-    return Response(
-        content=content,
-        media_type=content_type,
-        headers={
-            "Cache-Control": "private, no-store",
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        },
+    return documents.attachment_response(
+        content, content_type, download_name(guest_stay_id, content_type)
     )
