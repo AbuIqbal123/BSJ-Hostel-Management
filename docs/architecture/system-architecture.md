@@ -14,7 +14,8 @@ flowchart LR
   api -->|"hosted hall records, including receipt and identity-document bytes"| turso
   api -->|"local development and checks"| filedb
   api -->|"mock late, return, third-late, permission, and digest SMS"| sms["Parent SMS"]
-  cron["Fly cron"] -.->|"guest digest not scheduled"| api
+  cron["GitHub Actions schedule"] -->|"late notices every 10m"| api
+  flycron["Fly cron"] -.->|"guest digest not scheduled"| api
   api -->|"push: requests, decisions, late (mock outside production)"| expo["Expo push service"]
   expo -->|"notification"| phone
   api -.->|"errors and traces when SENTRY_DSN is set"| sentry["Sentry"]
@@ -29,7 +30,8 @@ flowchart LR
 | Data model → SQLite file | In use for local development and the automated checks. The same document is applied to `DATABASE_PATH` (default `backend/data/hostel.db`). |
 | Hall API → SQLite file | In use on a laptop and in the automated checks. The process opens `DATABASE_PATH` and creates the hall when that file is new, including when Turso credentials are present. The reads and writes are the same ones listed for Turso. |
 | Hall API → Parent SMS | In use with the mock driver outside production. Outside production the process stops unless the SMS driver is mock. In production the process stops if the driver is mock, so a live hall cannot only record parent notices. Reading the register (and a return scan) records late notices for outside outings past grace; a return scan records the return notice when a late notice was sent. The same pass sends one guardian SMS when a new late notice brings that resident to three or more late notices in the academic year. Approving a late-night or home-going permission sends one guardian SMS. `POST /api/v1/admin/sms/guest-digest` records the office digest. No phone network is contacted. The live DLT driver still records a failure and does not send. |
-| Fly cron → Hall API | Dashed. The digest route is implemented. Fly has no schedule for it. `docs/engineering/guest-digest-cron.md` is the enablement note. |
+| GitHub Actions → Hall API | In use. Every 10 minutes `POST /api/v1/internal/late-notices` with `INTERNAL_CRON_TOKEN` wakes the Fly machine (`auto_stop`, `min_machines_running = 0`), records due late guardian SMS/push the same way as a register read, and deletes guest identity and payment evidence blobs for stays that ended at least `GUEST_EVIDENCE_RETENTION_DAYS` ago (default 90). Metadata and audit rows stay. |
+| Fly cron → Hall API | Dashed. The guest-digest route is implemented. Fly has no schedule for it. `docs/engineering/guest-digest-cron.md` is the enablement note. Do not confuse with the late-notices Actions schedule. |
 | Hall API → Expo push service | In use with `PUSH_DRIVER=expo` in production only; outside production the process stops unless the driver is mock, which records the message and contacts nothing. After the request commits, the API posts to `https://exp.host/--/api/v2/push/send` with a 5-second timeout, with `EXPO_ACCESS_TOKEN` as a bearer token when set. Wardens get a new permission request. Wardens and the provost get a new guest-stay request and a resident becoming late. A resident gets decisions on her requests and her own late notice. A `DeviceNotRegistered` ticket deletes that token. A failure is logged and never reaches the caller. |
 | Expo push service → Phone | In use once the phone registers its token at `POST /api/v1/devices/push-token`. The data is `notification_id`, `kind`, `record_id`, and `resident_id` for the deep link; the badge is the unread count. |
 | Hall API → Sentry | Dashed: only when `SENTRY_DSN` is set (hosted soft launch). The process reports unhandled errors and a sample of request traces. Empty DSN keeps reporting off for laptop checks and CI. No external uptime product. |

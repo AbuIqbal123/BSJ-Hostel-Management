@@ -1,5 +1,6 @@
 import { File, Paths } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
+import { Image } from "react-native";
 
 import { pdfDecision, uploadName, type UploadPurpose } from "@/payment-file";
 import {
@@ -79,6 +80,25 @@ export function uploadDecision(kind: EvidenceKind, width: number, height: number
   return { action: "jpeg", width: fitted.width, height: fitted.height, qualities: qualitySteps() };
 }
 
+/** File-picker assets omit width/height; read them before planning the JPEG. */
+export function readImageSize(uri: string): Promise<{ width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    Image.getSize(
+      uri,
+      (width, height) => {
+        if (width > 0 && height > 0) {
+          resolve({ width, height });
+          return;
+        }
+        resolve(null);
+      },
+      () => {
+        resolve(null);
+      },
+    );
+  });
+}
+
 /**
  * Cache leaf so a replace writes a new path. React Native Image keys on URI;
  * reusing `receipt.jpg` kept showing the previous photo.
@@ -113,7 +133,17 @@ export async function prepareUpload(
     return { ok: true, file: { uri: file.uri, name, type: contentType("pdf"), bytes: file.size, preview: false } };
   }
 
-  const plan = uploadDecision(kind, source.width ?? 0, source.height ?? 0);
+  let width = source.width;
+  let height = source.height;
+  if (width == null || height == null || width <= 0 || height <= 0) {
+    const measured = await readImageSize(source.uri);
+    if (!measured) {
+      return { ok: false, message: PHOTO_UNREADABLE };
+    }
+    width = measured.width;
+    height = measured.height;
+  }
+  const plan = uploadDecision(kind, width, height);
   if (plan.action === "refuse") {
     return { ok: false, message: plan.message };
   }
@@ -123,7 +153,7 @@ export async function prepareUpload(
 
   for (const quality of plan.qualities) {
     const context = ImageManipulator.manipulate(source.uri);
-    if (plan.width !== source.width || plan.height !== source.height) {
+    if (plan.width !== width || plan.height !== height) {
       context.resize({ width: plan.width });
     }
     const rendered = await context.renderAsync();

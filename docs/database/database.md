@@ -546,8 +546,8 @@ The state and the times agree:
 
 - Waiting: no staff decision and no departure. Arrival is usually empty. The resident may edit only when arrival is also empty. Decision rows may already exist.
 - Rejected and cancelled: no arrival and no departure. Rejected by the provost names that provost. Rejected by a roommate leaves the staff decision empty. Cancelled by the resident has neither.
-- Approved: the provost is recorded, and the guest has not departed. Arrival may still be empty, or already recorded.
-- Departed: arrival and departure are both recorded, each with a staff member, and departure is at or after arrival. The provost who approved the stay stays on the decision.
+- Approved: a warden or the provost is recorded on the staff decision, and the guest has not departed. Arrival may still be empty, or already recorded.
+- Departed: arrival and departure are both recorded, each with a staff member, and departure is at or after arrival. An approved stay keeps the warden or provost who approved it. An arrived stay that was still waiting may also depart (`pending` → `departed`) without a staff approval on the decision.
 
 ### Guest lifecycle
 
@@ -559,7 +559,7 @@ The state and the times agree:
 - Approved is the stay that can be in the hall. Arrival is a time on that stay, not a new state.
 - Departure moves an arrived stay to departed when it is approved, or when it is still waiting but the guest has already arrived. Arrival itself stays approved-only.
 
-Payment is a separate act by a warden or the provost. It can be marked before or after approval, and not after departure. Marking it unpaid again is allowed only before arrival. Marking it paid requires a payment note (off-system proof) and does not require a file. Marking it unpaid clears the payment staff member, the payment time, the payment note, and any optional payment evidence. Optional payment evidence (a JPEG, PNG, or PDF of at most 2 MiB) may be uploaded before or after marking paid, while the stay is still pending or approved and the guest has not arrived. The type is read from the file header. The bytes are stored as given in `guest_stay_payment_evidence`. Lists use the metadata columns on this stay and do not read the blob. Uploading evidence never marks the stay paid and is never required to mark paid. Clearing evidence leaves payment_status unchanged.
+Payment is a separate act by a warden or the provost. It can be marked before or after approval, and not after departure. Marking it unpaid again is allowed only before arrival. Marking it paid requires a payment note (off-system proof) and does not require a file. Marking it unpaid clears the payment staff member, the payment time, the payment note, and any optional payment evidence. Optional payment evidence (a JPEG, PNG, or PDF of at most 2 MiB) may be uploaded before or after marking paid, while the stay is still pending or approved and the guest has not arrived. The type is read from the file header. The bytes are stored as given in `guest_stay_payment_evidence`. Lists use the metadata columns on this stay and do not read the blob. Uploading evidence never marks the stay paid and is never required to mark paid. Clearing evidence leaves payment_status unchanged. Guest identity blobs and payment evidence blobs are deleted `GUEST_EVIDENCE_RETENTION_DAYS` days after a stay ends (`departed`, `rejected`, or `cancelled`), and when the host is offboarded or deletes her account. Stay metadata columns and audit rows stay. The internal late-notices schedule runs that purge.
 
 ### Guest stay decisions
 

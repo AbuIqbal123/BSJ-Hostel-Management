@@ -23,6 +23,8 @@ from app.shared import clock
 from app.shared.audit import record_audit
 from app.shared.auth.accounts import end_access
 from app.shared.auth.security import hash_password
+from app.shared.late_notices import purge_guest_evidence_blobs
+from app.shared.presence import move_presence
 from app.staff.office.records import FORMER_ROOM_ID, new_hall_pass_token
 
 LeaveKind = Literal["self", "provost"]
@@ -149,7 +151,6 @@ def end_residency(
           guardian_phone = '+910000000000',
           phone = NULL,
           qr_token = ?,
-          presence = 'inside',
           updated_at = ?
         WHERE user_id = ?
         """,
@@ -161,7 +162,19 @@ def end_residency(
             resident_id,
         ),
     )
+    move_presence(
+        connection,
+        user_id=resident_id,
+        from_presence="inside",
+        to_presence="inside",
+        updated_at=now_text,
+    )
     clear_identity_document(connection, resident_id)
+    purge_guest_evidence_blobs(
+        connection,
+        now_text=now_text,
+        host_resident_id=resident_id,
+    )
     jobs = refresh_pending_guest_approvals_for_room(
         connection,
         room_id=left_room_id,

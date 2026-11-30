@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import os
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -17,6 +18,9 @@ from app.shared.auth.rate_limit import (
     username_login_limiter,
 )
 from app.shared.testing_env import signing_key_for_tests
+
+# Never let a laptop or CI DSN send pytest traffic to the real Sentry project.
+os.environ["SENTRY_DSN"] = ""
 
 # Fixture residents are inserted with SQL and stand for people already in the hall.
 # Signup and office create go through the API and must stay without a document
@@ -209,6 +213,18 @@ def _reset_auth_rate_limiters() -> None:
     refresh_limiter.reset()
 
 
+@pytest.fixture(autouse=True)
+def _clear_sentry_dsn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Force every test process to keep Sentry off, even if a DSN is in the environment."""
+    monkeypatch.setenv("SENTRY_DSN", "")
+    os.environ["SENTRY_DSN"] = ""
+    from app.shared.config import get_settings
+
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 @pytest.fixture
 def database_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     path = tmp_path / "hostel.db"
@@ -216,6 +232,7 @@ def database_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[P
     monkeypatch.setenv("ENVIRONMENT", "development")
     monkeypatch.setenv("SMS_DRIVER", "mock")
     monkeypatch.setenv("APP_SECRET_KEY", signing_key_for_tests())
+    monkeypatch.setenv("SENTRY_DSN", "")
     from app.shared.config import get_settings
 
     get_settings.cache_clear()

@@ -1,9 +1,9 @@
 """One check: a resident without an identity-document blob cannot use /api/v1/me.
 
 Sign-in, refresh, logout, session reads, change-password, and push tokens sit
-outside /api/v1/me, so they stay open. The upload and the metadata read are
-the only /api/v1/me routes that stay open without a blob, so she can finish
-signup. The file download stays closed until the blob exists.
+outside /api/v1/me, so they stay open. The upload, the metadata read, and
+self-delete stay open without a blob so she can finish signup or leave. The
+file download stays closed until the blob exists.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ IDENTITY_DOCUMENT_ALLOW = frozenset(
     {
         ("POST", "/api/v1/me/identity-document"),
         ("GET", "/api/v1/me/identity-document"),
+        ("POST", "/api/v1/me/account/delete"),
     }
 )
 

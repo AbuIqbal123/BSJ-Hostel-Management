@@ -30,3 +30,7 @@ org = "personal"
 # Guest digest: POST /api/v1/admin/sms/guest-digest.
 # Do not add a schedule or a second process here.
 # docs/engineering/guest-digest-cron.md is the enablement note. Cron stays off.
+#
+# Late notices + guest evidence retention: POST /api/v1/internal/late-notices.
+# GitHub Actions schedules that call every 10 minutes (wakes this auto_stop
+# machine). Set INTERNAL_CRON_TOKEN as a Fly secret; never put it in this file.

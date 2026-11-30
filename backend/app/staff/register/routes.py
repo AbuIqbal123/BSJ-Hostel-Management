@@ -8,13 +8,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 
 from app.shared.page import PageDep
-from app.shared import clock
 from app.shared.auth.roles import REGISTER, require_roles
 from app.shared.auth.routes import Account, ConnectionDep
 from app.shared.errors import ApiError
-from app.residents.notifications.records import record_late_outings
-from app.shared import push
-from app.shared.sms import consider_late_notices
+from app.shared.late_notices import run_late_notices
 from app.staff.register.records import (
     LateReturnPage,
     LateSource,
@@ -40,17 +37,9 @@ staff_register_account = require_roles(REGISTER)
 RegisterDep = Annotated[Account, Depends(staff_register_account)]
 
 
-def _run_late_notices(connection: ConnectionDep) -> None:
-    now_text = clock.format_instant(clock.utc_now())
-    consider_late_notices(connection, now_text)
-    jobs = record_late_outings(connection, now_text)
-    connection.commit()
-    push.dispatch(jobs)
-
-
 @router.get("/summary", response_model=RegisterSummary)
 def register_summary(account: RegisterDep, connection: ConnectionDep) -> RegisterSummary:
-    _run_late_notices(connection)
+    run_late_notices(connection)
     summary = load_summary(connection)
     summary.notifications_unread_count = unread_count(connection, account.id)
     summary.notifications_unread = summary.notifications_unread_count > 0
@@ -69,7 +58,7 @@ def list_register_residents(
 ) -> RegisterPage:
     limit = page.limit
     offset = page.offset
-    _run_late_notices(connection)
+    run_late_notices(connection)
     return list_register(
         connection,
         q=q,
@@ -87,7 +76,7 @@ def register_resident(
     _account: RegisterDep,
     connection: ConnectionDep,
 ) -> ResidentRecord:
-    _run_late_notices(connection)
+    run_late_notices(connection)
     record = load_resident_record(connection, resident_id)
     if record is None:
         raise ApiError(404, "not_found", "That record was not found.")
@@ -102,7 +91,7 @@ def register_late(
 ) -> RegisterPage:
     limit = page.limit
     offset = page.offset
-    _run_late_notices(connection)
+    run_late_notices(connection)
     return list_register(
         connection, q=None, state="late", block_id=None, limit=limit, offset=offset
     )

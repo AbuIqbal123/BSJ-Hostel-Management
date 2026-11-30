@@ -16,6 +16,7 @@ Do not edit this page by hand.
 - [Operations](#tag-operations)
   - [GET `/health` — Process health](#get-health)
   - [GET `/ready` — Process readiness](#get-ready)
+  - [POST `/api/v1/internal/late-notices` — Run late notices and guest evidence retention](#post-api-v1-internal-late-notices)
 - [Auth](#tag-auth)
   - [POST `/api/v1/auth/login` — Sign in](#post-api-v1-auth-login)
   - [POST `/api/v1/auth/refresh` — Exchange a refresh token](#post-api-v1-auth-refresh)
@@ -150,8 +151,10 @@ day, the month name, and the year. `2026-09-18T13:30:00Z` is shown as
 
 The caller sends an access token as `Authorization: Bearer`, except on
 `GET /health`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, and
-`POST /api/v1/auth/onboard`. `POST /api/v1/admin/sms/guest-digest` also
+`POST /api/v1/auth/onboard`.     `POST /api/v1/admin/sms/guest-digest` also
 accepts `SMS_DIGEST_TOKEN` as that bearer when the secret is set.
+`POST /api/v1/internal/late-notices` accepts `INTERNAL_CRON_TOKEN` as that
+bearer (or `X-Internal-Cron-Token`) when the secret is set.
 
 Access tokens last 15 minutes. Refresh tokens last 30 days. An access token
 whose `ver` claim does not match the account's `token_version` is refused
@@ -168,11 +171,12 @@ only the provost may create a provost.
 A resident username is the enrolment number.
 
 A resident with no identity-document blob receives 403 `identity_document_required`
-on every `/api/v1/me/` route except `POST /api/v1/me/identity-document` and
-`GET /api/v1/me/identity-document`. `GET /api/v1/me/identity-document/file` stays
-closed until the blob exists. Sign-in, refresh, logout, `GET /api/v1/auth/me`,
-change-password, onboard, and `/api/v1/devices` are outside that gate. A warden
-or the provost may store and download the file. Gate staff may not.
+on every `/api/v1/me/` route except `POST /api/v1/me/identity-document`,
+`GET /api/v1/me/identity-document`, and `POST /api/v1/me/account/delete`.
+`GET /api/v1/me/identity-document/file` stays closed until the blob exists.
+Sign-in, refresh, logout, `GET /api/v1/auth/me`, change-password, onboard, and
+`/api/v1/devices` are outside that gate. A warden or the provost may store and
+download the file. Gate staff may not.
 
 Stored state and lifecycles live in `docs/database/database.md`. This file does not
 repeat the column list. The reading copy of this contract is `docs/api/api.md`.
@@ -194,6 +198,7 @@ Process health. No hall data.
 |---|---|---|---|
 | GET | `/health` | [Process health](#get-health) | Anyone |
 | GET | `/ready` | [Process readiness](#get-ready) | Anyone |
+| POST | `/api/v1/internal/late-notices` | [Run late notices and guest evidence retention](#post-api-v1-internal-late-notices) | `Authorization: Bearer` set to `INTERNAL_CRON_TOKEN`, or the same |
 
 ### <a id="get-health"></a>GET `/health` — Process health
 
@@ -275,6 +280,43 @@ Body: [ErrorResponse](#schema-errorresponse).
   }
 }
 ```
+
+
+### <a id="post-api-v1-internal-late-notices"></a>POST `/api/v1/internal/late-notices` — Run late notices and guest evidence retention
+
+`post_internal_late_notices`
+
+**Who.** `Authorization: Bearer` set to `INTERNAL_CRON_TOKEN`, or the same. Bearer access token.
+
+Caller: `Authorization: Bearer` set to `INTERNAL_CRON_TOKEN`, or the same
+value in `X-Internal-Cron-Token`. The secret is compared in constant time.
+When the secret is empty every caller is refused. Idempotent and safe to
+run concurrently: records due late guardian SMS/push the same way as a
+register read, then deletes guest identity and payment evidence blobs for
+stays that ended (`departed`, `rejected`, or `cancelled`) at least
+`GUEST_EVIDENCE_RETENTION_DAYS` ago (default 90). Stay metadata and audit
+rows stay. GitHub Actions calls this every 10 minutes so a Fly machine
+with `min_machines_running = 0` still wakes. Register-triggered late
+notices stay. Guest-digest cron stays separate and off.
+
+**Responses**
+
+#### 200
+
+Late notices considered and retention purge counted.
+
+Body: object.
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `late_notices` | yes | `ok` |  |
+| `purged` | yes | object |  |
+
+#### 401
+
+The access token is missing or expired, or the username and password were refused.
+
+Body: [ErrorResponse](#schema-errorresponse).
 
 
 ## <a id="tag-auth"></a>Auth

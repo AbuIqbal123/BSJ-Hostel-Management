@@ -7,7 +7,64 @@ When SENTRY_DSN is empty, init is a no-op and reports are dropped.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
+
+# key=value or key: value shapes that must never leave the process.
+# Authorization: Bearer <token> keeps both words in the redacted span.
+_SECRET_PAIR = re.compile(
+    r"(?i)\b(password|passwd|secret|token|authorization|api[_-]?key|app_secret_key)\b\s*([=:])\s*(?:Bearer\s+\S+|\S+)"
+)
+
+
+def scrub_message(message: str) -> str:
+    """Redact secret-shaped key=value pairs in a free-text message."""
+
+    def _replace(match: re.Match[str]) -> str:
+        key, sep = match.group(1), match.group(2)
+        gap = " " if sep == ":" else ""
+        return f"{key}{sep}{gap}[redacted]"
+
+    return _SECRET_PAIR.sub(_replace, message)
+
+
+def scrub_event(event: dict[str, Any], _hint: dict[str, Any]) -> dict[str, Any] | None:
+    """Drop request bodies, cookies, auth headers, query strings, and user fields."""
+    cleaned = dict(event)
+    if "user" in cleaned:
+        cleaned["user"] = {}
+    cleaned.pop("request", None)
+    if isinstance(cleaned.get("message"), str):
+        cleaned["message"] = scrub_message(cleaned["message"])
+    logentry = cleaned.get("logentry")
+    if isinstance(logentry, dict) and isinstance(logentry.get("message"), str):
+        cleaned["logentry"] = {**logentry, "message": scrub_message(logentry["message"])}
+    exception = cleaned.get("exception")
+    if isinstance(exception, dict):
+        values = exception.get("values")
+        if isinstance(values, list):
+            scrubbed_values = []
+            for item in values:
+                if not isinstance(item, dict):
+                    scrubbed_values.append(item)
+                    continue
+                next_item = dict(item)
+                if isinstance(next_item.get("value"), str):
+                    next_item["value"] = scrub_message(next_item["value"])
+                scrubbed_values.append(next_item)
+            cleaned["exception"] = {**exception, "values": scrubbed_values}
+    return cleaned
+
+
+def scrub_breadcrumb(crumb: dict[str, Any], _hint: dict[str, Any]) -> dict[str, Any] | None:
+    """Strip breadcrumb request-shaped data and redact secret pairs in messages."""
+    cleaned = dict(crumb)
+    if isinstance(cleaned.get("message"), str):
+        cleaned["message"] = scrub_message(cleaned["message"])
+    data = cleaned.get("data")
+    if isinstance(data, dict):
+        cleaned["data"] = {}
+    return cleaned
 
 
 def init_observability() -> None:
@@ -29,6 +86,10 @@ def init_observability() -> None:
         release=release,
         traces_sample_rate=settings.sentry_traces_sample_rate,
         send_default_pii=False,
+        include_local_variables=False,
+        max_request_body_size="never",
+        before_send=scrub_event,
+        before_breadcrumb=scrub_breadcrumb,
         # Soft-launch noise: skip shallow probes that do not name hall behaviour.
         traces_sampler=_traces_sampler,
         # Keep ERROR logs as breadcrumbs only. Exceptions go through report_exception.
