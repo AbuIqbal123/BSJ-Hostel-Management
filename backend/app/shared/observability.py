@@ -11,9 +11,14 @@ import re
 from typing import Any
 
 # key=value or key: value shapes that must never leave the process.
-# Authorization: Bearer <token> keeps both words in the redacted span.
+# A plain secret pair redacts the single token after the separator. An
+# Authorization value may carry a scheme word first ("Bearer", "Basic",
+# "token"), so its redacted span covers the scheme word and the token.
 _SECRET_PAIR = re.compile(
-    r"(?i)\b(password|passwd|secret|token|authorization|api[_-]?key|app_secret_key)\b\s*([=:])\s*(?:Bearer\s+\S+|\S+)"
+    r"(?i)\b(password|passwd|secret|token|api[_-]?key|app_secret_key)\b\s*([=:])\s*\S+"
+)
+_AUTH_PAIR = re.compile(
+    r"(?i)\b(authorization)\b\s*([=:])\s*(?:[A-Za-z]+\s+)?\S+"
 )
 
 
@@ -25,7 +30,7 @@ def scrub_message(message: str) -> str:
         gap = " " if sep == ":" else ""
         return f"{key}{sep}{gap}[redacted]"
 
-    return _SECRET_PAIR.sub(_replace, message)
+    return _AUTH_PAIR.sub(_replace, _SECRET_PAIR.sub(_replace, message))
 
 
 def scrub_event(event: dict[str, Any], _hint: dict[str, Any]) -> dict[str, Any] | None:
