@@ -57,7 +57,7 @@ The rules in this document are the contract. The room inventory is taken from th
 - An ordinary outing is a same-day outing inside ordinary hours. The resident sets the destination and the expected return in the app before going to the gate. The gate scan does not ask for either. If either is missing, the scan does not let her out. An ordinary outing needs no warden approval. The scan records the exit, the time, and which staff member scanned.
 - Ordinary hours are a window with a start and an end. Summer is 1 April through 30 September and winter is 1 October through 31 March. For now both seasons use 6:00 AM to 6:30 PM (posted hall rules). On 30 September the summer window is in force. On 1 October the winter window is in force. The clock times and the two start dates are under Hall settings.
 - Grace is 30 minutes after the expected return. An expected return of 7:00 PM means grace ends at 7:30 PM.
-- A message to the parent or guardian is sent when grace ends and the resident is still outside. A second message is sent when that resident returns. An on-time return sends nothing. Every resident has a guardian phone, so the number is always on file.
+- A message to the parent or guardian is sent only on the third late return in the academic year: one third-late message. The first and second late returns send no message, a later late return in the same year sends no further message, and a late return sends no second message. An on-time return sends nothing. Every resident has a guardian phone, so the number is always on file.
 - Late-night permission is for staying in Aligarh after ordinary hours. A **warden or the provost** must approve it before the resident leaves. The hall records the place, the reason, the departure, and the expected return.
 - Home going is leave for home. The hall records the home address, the reason, the departure, and the return. A **warden or the provost** must approve it before the resident leaves.
 - A rejection does not block an ordinary outing inside ordinary hours.
@@ -658,13 +658,11 @@ One record per attempt. The same table holds late notices, return notices, the a
 
 The check runs inside the hall's service. There is no separate queue. It runs when the register is read and when a return is scanned.
 
-- Look at outings that are still outside, whose grace has ended, and which have no late notice yet.
-- Fill in the late message and send it to the guardian phone. Record sent or failed.
-- When that pass records a new late notice, count this resident's late notices since the academic year opened. Notices from before that day do not count. When the count is three or more, and this year has no third-late message yet, send that message once. A resident who was already at three or more before this rule existed gets it on her next late notice, not on the day the rule arrives. A later late notice in the same year does not send it again.
+- Look at outings that are still outside, whose grace has ended. Count this resident's late outings since the academic year opened: still outside past grace, or returned after grace. Outings whose grace ended before that day do not count. When the count reaches three, send the third-late message once. The first and second late outings send no message, and a later late outing in the same year sends no further message. A resident who was already at three or more before this rule existed gets it on her next late outing, not on the day the rule arrives.
 - When the sender is the local stand-in, do not contact a phone network. Write the record, and write the audit log entry.
 - Any environment that is not the live hall refuses to start unless the sender is the local stand-in.
 
-When a return is scanned, if a late notice was sent and no return notice exists yet, send the return message. If the late notice failed, do not send a return message that pretends the guardian was told. An on-time return writes no message.
+When a return is scanned, no return message is sent: the guardian is only told on the third late, and that message is the only text for it. The return notice still exists for an outing that got a late notice before this rule arrived: if a late notice was sent and no return notice exists yet, send the return message. If the late notice failed, do not send a return message that pretends the guardian was told. An on-time return writes no message.
 
 When a late-night or home-going permission is approved, send the permission message to the guardian. A rejection sends nothing. Approving the same permission again does not send a second message.
 

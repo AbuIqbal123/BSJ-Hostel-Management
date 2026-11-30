@@ -38,4 +38,4 @@ The phone also keeps its own return reminder, 15 minutes before she is due back.
 | The provost reissues her hall pass | Your hall pass has been reissued by {name} | Her name and room |
 | The provost suspends her account | Your account has been suspended by {name} | Her name and room |
 
-Guardian text messages are not this inbox. They go to the guardian's phone, from the hall's two templates: she is late, and she has returned.
+Guardian text messages are not this inbox. They go to the guardian's phone, and only on the third late return in the academic year, from the third-late template. The first and second late returns send no text, and a late return sends no second text.

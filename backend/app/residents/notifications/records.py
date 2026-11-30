@@ -14,6 +14,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Literal
 
+from app.residents.outings.records import LATE_NOW_CLAUSE
 from app.shared.auth.roles import REGISTER
 from app.shared.push import PushJob
 
@@ -82,15 +83,14 @@ def record_decision(
 def record_late_outings(connection: sqlite3.Connection, now_text: str) -> list[PushJob]:
     """Write one late row per outing that passed grace while she is out. Returns the pushes."""
     rows = connection.execute(
-        """
+        f"""
         SELECT outings.id, outings.resident_id, outings.grace_ends_at, outings.place,
                users.full_name, rooms.label AS room_label
         FROM outings
         JOIN users ON users.id = outings.resident_id
         JOIN residents ON residents.user_id = outings.resident_id
         JOIN rooms ON rooms.id = residents.room_id
-        WHERE outings.status = 'outside'
-          AND outings.grace_ends_at < ?
+        WHERE {LATE_NOW_CLAUSE}
           AND NOT EXISTS (
             SELECT 1 FROM resident_notifications
             WHERE kind = 'resident_late' AND record_id = outings.id

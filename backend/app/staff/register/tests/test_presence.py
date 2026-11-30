@@ -842,3 +842,101 @@ def test_late_resident_is_absent_from_outside_filter(
         late_ids = {item["id"] for item in late.json()["items"]}
         assert ZARA_ID in late_ids
         assert MARYAM_ID not in late_ids
+
+
+def test_guardian_notice_names_a_third_late(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A late on the third late this year shows the guardian was told, even
+    though no per-outing late notice exists. A first late shows nothing due."""
+    from app.shared import clock
+    from app.shared.auth.security import hash_password
+    from app.shared.migrate import migrate
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    migrate()
+
+    from app.main import app
+
+    third_id = "f77fb000-0000-4000-8000-00000000000c"
+    third_outing = "e7700000-0000-4000-8000-000000000035"
+    aisha_outing = "e7700000-0000-4000-8000-000000000036"
+    with TestClient(app) as client:
+        issue_staff(database_path)
+        warden = sign_in(client, "warden.sara", role_credential("warden"))
+        issue_residents(database_path)
+        connection = sqlite3.connect(database_path)
+        try:
+            connection.execute("PRAGMA foreign_keys=ON;")
+            connection.execute(
+                "UPDATE residents SET presence = 'outside' WHERE user_id = ?",
+                (AISHA_ID,),
+            )
+            insert_outing(
+                connection,
+                aisha_outing,
+                AISHA_ID,
+                "outside",
+                "Shamshad Market",
+                expected_return_at="2026-09-30T12:00:00Z",
+                grace_ends_at="2026-09-30T12:30:00Z",
+                exited_at="2026-09-30T08:00:00Z",
+                created_at="2026-09-30T07:30:00Z",
+            )
+            connection.execute(
+                """
+                INSERT INTO users (
+                  id, role, username, full_name, password_hash, status, created_at, updated_at
+                ) VALUES (?, 'resident', '24-BA-005', 'Hina Bano', ?, 'active', ?, ?)
+                """,
+                (third_id, hash_password(role_credential("resident")), CREATED, CREATED),
+            )
+            connection.execute(
+                """
+                INSERT INTO residents (
+                  user_id, enrolment_number, course, room_id, guardian_name, guardian_phone,
+                  qr_token, presence, created_at, updated_at
+                ) VALUES (?, '24-BA-005', 'B.A.', ?, 'Salim Bano', '+919876543214',
+                  'bsj:v1:test-hina', 'outside', ?, ?)
+                """,
+                (third_id, ROOM_A102, CREATED, CREATED),
+            )
+            insert_outing(
+                connection,
+                third_outing,
+                third_id,
+                "outside",
+                "Shamshad Market",
+                expected_return_at="2026-09-30T12:00:00Z",
+                grace_ends_at="2026-09-30T12:30:00Z",
+                exited_at="2026-09-30T08:00:00Z",
+                created_at="2026-09-30T07:30:00Z",
+            )
+            connection.execute(
+                """
+                INSERT INTO guardian_messages (
+                  id, outing_id, resident_id, notice_type, dedupe_key, recipient_phone, body,
+                  driver, status, provider_reference, error, created_at, year_key
+                ) VALUES (
+                  'aa100000-0000-4000-8000-000000000002', NULL, ?, 'third_late',
+                  'third_late:' || ? || ':2026-07-01', '+919876543214',
+                  'Third late notice for Hina Bano.', 'mock', 'sent', 'mock-2', NULL,
+                  '2026-09-30T12:31:00Z', '2026-07-01'
+                )
+                """,
+                (third_id, third_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        headers = auth_headers(warden)
+        first = client.get(f"/api/v1/register/residents/{AISHA_ID}", headers=headers)
+        assert first.status_code == 200
+        assert first.json()["state"] == "late"
+        assert first.json()["guardian_notice"] == "not_due"
+
+        third = client.get(f"/api/v1/register/residents/{third_id}", headers=headers)
+        assert third.status_code == 200
+        assert third.json()["state"] == "late"
+        assert third.json()["guardian_notice"] == "sent"

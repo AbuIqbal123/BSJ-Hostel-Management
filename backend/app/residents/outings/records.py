@@ -51,6 +51,15 @@ def outing_lateness(status: str, grace_ends_at: str) -> Literal["on_time", "late
     return "on_time"
 
 
+# One owner for "a late outing": still outside past grace, or returned
+# after grace. The now half takes one `now_text` parameter; the past half
+# takes none. The register late list, the third-late count, and the late
+# inbox writer all use these, so the three agree on what counts as late.
+LATE_NOW_CLAUSE = "(outings.status = 'outside' AND outings.grace_ends_at < ?)"
+LATE_PAST_CLAUSE = "(outings.status = 'returned' AND outings.returned_at > outings.grace_ends_at)"
+LATE_OUTING_CLAUSE = f"({LATE_NOW_CLAUSE} OR {LATE_PAST_CLAUSE})"
+
+
 _QR_LEAD = timedelta(minutes=30)
 
 
