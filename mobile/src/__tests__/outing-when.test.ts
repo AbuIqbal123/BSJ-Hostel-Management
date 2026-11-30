@@ -86,6 +86,18 @@ describe("ordinary hours from hall settings", () => {
     );
   });
 
+  it("says a Leave at the ordinary end has no return time", () => {
+    // Leave at 18:30 is inside ordinary hours, so leaveNote stays quiet,
+    // but no Back can ever validate: Back must be after Leave and inside
+    // the same hours, so the Back field has to say so.
+    const leave = hallAt("2026-10-01", 18, 30);
+    const noReturn =
+      "There is no return time after the end of ordinary hours. Leave earlier, or request a permission from the Permissions tab";
+    expect(returnNote(leave, hallAt("2026-10-01", 18, 30), artifactHours)).toBe(noReturn);
+    expect(returnNote(leave, hallAt("2026-10-01", 19, 0), artifactHours)).toBe(noReturn);
+    expect(returnNote(leave, hallAt("2026-10-01", 18, 0), artifactHours)).toBe(noReturn);
+  });
+
   it("proposes Leave at the ordinary start and Return at the end", () => {
     const day = hallAt("2026-11-05", 12, 0);
     const leave = proposalLeave(artifactHours, day);

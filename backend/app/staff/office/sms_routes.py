@@ -1,4 +1,4 @@
-"""Provost SMS log and the guest-approval digest."""
+"""Hall-office SMS log and the guest-approval digest."""
 
 from __future__ import annotations
 

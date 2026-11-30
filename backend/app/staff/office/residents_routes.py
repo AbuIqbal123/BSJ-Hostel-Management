@@ -1,4 +1,4 @@
-"""Provost hall-office resident account routes."""
+"""Hall-office resident account routes."""
 
 from __future__ import annotations
 

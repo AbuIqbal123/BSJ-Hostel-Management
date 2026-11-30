@@ -89,6 +89,8 @@ export type ScanResult = {
   timeliness: string;
   late: boolean;
   reason: string;
+  /** What gate staff should do next. Empty when the reason already says it. */
+  guidance: string;
 };
 
 const OUTING_WORDS: Record<string, string> = {
@@ -118,11 +120,45 @@ function scanBase(body: Record<string, unknown>) {
     timeliness: "",
     late: false,
     reason: "",
+    guidance: "",
   };
 }
 
-export function scanRefusal(message: string, details: Record<string, unknown> | null): ScanResult {
-  return { ...scanBase(details ?? {}), kind: "refused", reason: trimStop(message) };
+/** What gate staff should do next, by the refusal code the hall returns.
+ * No line when the hall gave no code. Copy has no full stop at the end of
+ * a line, and no em dashes. */
+const SCAN_GUIDANCE: Record<string, string> = {
+  unknown_hall_pass:
+    "Ask her to show the pass on her phone again. Check it is her current pass. A reissued pass stops the old one working. If it still fails, send her to the Hall Office. Do not let her out or in.",
+  resident_suspended: "No exit. But if she is outside, scan her back in.",
+  duplicate_scan: "Do nothing. Do not scan again. It is already recorded.",
+  open_outing_exists: "Do not record an exit. Send her to the Hall Office.",
+  no_outing_planned:
+    "She must plan the outing in the app first (or get a permission), then come back to the gate.",
+  outing_not_yet_open: "Ask her to come back at that time. Her phone shows the exact time.",
+  permission_not_yet_valid: "Ask her to come back at that time. Her phone shows the exact time.",
+  outside_ordinary_hours: "She needs a late-night or home-going permission for this trip.",
+  return_already_planned: "Ask her to choose a different return time",
+};
+
+export function scanGuidance(code: string | null): string | null {
+  if (!code) {
+    return null;
+  }
+  return SCAN_GUIDANCE[code] ?? null;
+}
+
+export function scanRefusal(
+  message: string,
+  code: string | null,
+  details: Record<string, unknown> | null,
+): ScanResult {
+  return {
+    ...scanBase(details ?? {}),
+    kind: "refused",
+    reason: trimStop(message),
+    guidance: scanGuidance(code) ?? "",
+  };
 }
 
 export function readScan(value: unknown): ScanResult | null {
@@ -160,6 +196,9 @@ export function readScan(value: unknown): ScanResult | null {
       ],
       timeliness: late && minutes > 0 ? `Late by ${lateSpan(minutes)}` : (TIMELINESS[timeliness] ?? ""),
       late,
+      guidance: late
+        ? "Let her in. Late is recorded automatically. Do not turn her away."
+        : "",
     };
   }
   return null;

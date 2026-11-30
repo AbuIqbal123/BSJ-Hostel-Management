@@ -175,6 +175,7 @@ function ResultCard({ result, onNext }: { result: ScanResult | null; onNext: () 
     result?.name,
     secondary,
     result?.reason,
+    result?.guidance,
     ...facts.map((f) => `${f.label} ${f.value}`),
     result?.timeliness,
   ];
@@ -215,6 +216,9 @@ function ResultCard({ result, onNext }: { result: ScanResult | null; onNext: () 
           </View>
         ) : null}
         {result?.reason ? <Text style={[styles.reason, { color: colors.danger }]}>{result.reason}</Text> : null}
+        {result?.guidance ? (
+          <Text style={[styles.guidance, { color: colors.ink }]}>{result.guidance}</Text>
+        ) : null}
         {facts.length || result?.timeliness ? (
           <View style={[styles.facts, { borderTopColor: refused ? colors.danger : colors.line }]}>
             {facts.map((f) => (
@@ -330,8 +334,8 @@ export default function ScanScreen() {
       setCard({ id, result: null });
       const reply = await staffRequest("/gate/scans", { qr_payload: data });
       const result = reply.ok
-        ? (readScan(reply.data) ?? scanRefusal("The hall could not read that scan", null))
-        : scanRefusal(reply.message, reply.details);
+        ? (readScan(reply.data) ?? scanRefusal("The hall could not read that scan", null, null))
+        : scanRefusal(reply.message, reply.code, reply.details);
       buzz(result.kind !== "refused");
       setCard((shown) => (shown?.id === id ? { id, result } : shown));
     },
@@ -480,6 +484,12 @@ const styles = StyleSheet.create({
     lineHeight: 36,
   },
   reason: {
+    fontFamily: "SourceSans3_400Regular",
+    fontSize: 15,
+    lineHeight: 20,
+    marginTop: 2,
+  },
+  guidance: {
     fontFamily: "SourceSans3_400Regular",
     fontSize: 15,
     lineHeight: 20,

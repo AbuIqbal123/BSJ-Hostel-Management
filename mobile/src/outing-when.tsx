@@ -22,6 +22,8 @@ const AFTER_HOURS =
 const START_FUTURE = "The outing start must be in the future";
 const RETURN_FUTURE = "The expected return must be in the future";
 const RETURN_AFTER = "The expected return must be after the start";
+const NO_RETURN_AT_END =
+  "There is no return time after the end of ordinary hours. Leave earlier, or request a permission from the Permissions tab";
 const SAME_DAY = "An ordinary outing starts and returns on the same hall day";
 
 const hallFormat = new Intl.DateTimeFormat("en-GB", {
@@ -260,6 +262,12 @@ export function returnNote(
   }
   if (backBy.getTime() <= Date.now()) {
     return RETURN_FUTURE;
+  }
+  // Leave at the ordinary end is inside ordinary hours, so leaveNote stays
+  // quiet, but no Back can validate: it must be after Leave and inside the
+  // same hours. Say so instead of the misleading "after the start" note.
+  if (leaveAt && hours && leaveAt.getTime() >= ordinaryEnd(hours, leaveAt).getTime()) {
+    return NO_RETURN_AT_END;
   }
   if (leaveAt && backBy.getTime() <= leaveAt.getTime()) {
     return RETURN_AFTER;

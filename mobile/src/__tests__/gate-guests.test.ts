@@ -35,10 +35,14 @@ describe("gate guests", () => {
 
   it("tells the gate to send an unpaid guest to the warden", () => {
     expect(arrivalRefusal("payment_required", "expected")).toBe(SEND_TO_WARDEN);
+    expect(SEND_TO_WARDEN).toBe("Send this guest to the warden to pay. The gate cannot mark payment.");
   });
 
   it("names a guest who is not expected, and one who has already arrived", () => {
     expect(arrivalRefusal("guest_not_expected", "expected")).toBe(NOT_EXPECTED);
+    expect(NOT_EXPECTED).toBe(
+      "Check the stay is approved and today is inside the stay dates. If it is not approved or the dates do not cover today, send them to the Hall Office.",
+    );
     expect(arrivalRefusal("guest_not_expected", "in_hall")).toBe(ALREADY_ARRIVED);
     expect(arrivalRefusal("guest_not_expected", "should_have_left")).toBe(ALREADY_ARRIVED);
     expect(departureRefusal("guest_not_in_hall")).toBe(NOT_IN_HALL);

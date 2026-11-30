@@ -1,4 +1,4 @@
-"""Warden and provost guest-stay queue and payment; provost-only decisions."""
+"""Warden and provost guest-stay queue, payment, and decisions."""
 
 from __future__ import annotations
 
