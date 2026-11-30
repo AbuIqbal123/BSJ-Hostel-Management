@@ -185,13 +185,22 @@ def load_identity_metadata(
         """,
         (resident_user_id,),
     ).fetchone()
+    return metadata_from_row(row, "identity_document_")
+
+
+def metadata_from_row(row: sqlite3.Row | None, prefix: str) -> IdentityMetadata | None:
+    """Read `<prefix>kind`, `note`, `original_name`, `content_type`, `uploaded_at`, `uploaded_by`.
+
+    The resident row and the guest-stay row store the same six columns under
+    different prefixes. A missing row or an incomplete set reads as no document.
+    """
     if row is None:
         return None
-    kind = row["identity_document_kind"]
-    content_type = row["identity_document_content_type"]
-    original_name = row["identity_document_original_name"]
-    uploaded_at = row["identity_document_uploaded_at"]
-    uploaded_by = row["identity_document_uploaded_by"]
+    kind = row[f"{prefix}kind"]
+    content_type = row[f"{prefix}content_type"]
+    original_name = row[f"{prefix}original_name"]
+    uploaded_at = row[f"{prefix}uploaded_at"]
+    uploaded_by = row[f"{prefix}uploaded_by"]
     if (
         kind not in KINDS
         or content_type not in STORED_TYPES
@@ -202,7 +211,7 @@ def load_identity_metadata(
         return None
     return IdentityMetadata(
         kind=kind,
-        note=row["identity_document_note"],
+        note=row[f"{prefix}note"],
         original_name=original_name,
         content_type=content_type,
         uploaded_at=uploaded_at,
@@ -224,10 +233,7 @@ def load_identity_file(
     meta = load_identity_metadata(connection, resident_user_id)
     if blob is None or meta is None:
         return None
-    content = blob["content"]
-    if isinstance(content, memoryview):
-        content = content.tobytes()
-    return bytes(content), meta.content_type
+    return documents.stored_bytes(blob["content"]), meta.content_type
 
 
 def clear_identity_document(connection: sqlite3.Connection, resident_user_id: str) -> None:

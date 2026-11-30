@@ -12,6 +12,7 @@ from typing import Any
 from python_multipart.exceptions import FormParserError
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.requests import Request
+from starlette.responses import Response
 
 from app.shared.errors import ApiError
 
@@ -232,3 +233,22 @@ def extension_for(content_type: str) -> str:
         if stored == content_type:
             return ext
     return "bin"
+
+
+def stored_bytes(content: bytes | bytearray | memoryview) -> bytes:
+    """A stored blob as bytes. Turso and SQLite may hand back a memoryview."""
+    if isinstance(content, memoryview):
+        return content.tobytes()
+    return bytes(content)
+
+
+def attachment_response(content: bytes, content_type: str, filename: str) -> Response:
+    """A stored upload as a private download that no cache keeps."""
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )

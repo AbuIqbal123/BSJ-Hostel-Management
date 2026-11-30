@@ -9,7 +9,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict
 
 from app.shared.page import PageDep
-from app.residents.guests.decisions import depart_approved_guest_stay, stamp_guest_arrival
+from app.residents.guests.decisions import depart_guest_stay, stamp_guest_arrival
 from app.residents.guests.identity import ARRIVAL_REQUIRED, identity_required, identity_stored
 from app.residents.guests.records import (
     derive_bucket,
@@ -317,7 +317,7 @@ def record_guest_departure(
             "That guest is not currently in the hall.",
         )
     now_text = clock.format_instant(clock.utc_now())
-    updated = depart_approved_guest_stay(
+    updated = depart_guest_stay(
         connection,
         guest_stay_id=guest_stay_id,
         departed_at=now_text,

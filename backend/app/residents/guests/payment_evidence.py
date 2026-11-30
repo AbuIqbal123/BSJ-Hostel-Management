@@ -112,10 +112,7 @@ def load_evidence(
     content_type = None if meta is None else meta["payment_evidence_content_type"]
     if content_type not in _STORED_TYPES:
         return None
-    content = blob["content"]
-    if isinstance(content, memoryview):
-        content = content.tobytes()
-    return bytes(content), content_type
+    return documents.stored_bytes(blob["content"]), content_type
 
 
 def clear_evidence(connection: sqlite3.Connection, guest_stay_id: str) -> None:

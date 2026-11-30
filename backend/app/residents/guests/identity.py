@@ -10,7 +10,7 @@ import sqlite3
 
 from starlette.responses import Response
 
-from app.residents.identity.documents import KINDS, STORED_TYPES, IdentityMetadata, IdentityUpload
+from app.residents.identity.documents import IdentityMetadata, IdentityUpload, metadata_from_row
 from app.shared import documents
 from app.shared.errors import ApiError
 
@@ -116,29 +116,7 @@ def load_guest_identity(
         """,
         (guest_stay_id,),
     ).fetchone()
-    if row is None:
-        return None
-    kind = row["guest_identity_kind"]
-    content_type = row["guest_identity_content_type"]
-    original_name = row["guest_identity_original_name"]
-    uploaded_at = row["guest_identity_uploaded_at"]
-    uploaded_by = row["guest_identity_uploaded_by"]
-    if (
-        kind not in KINDS
-        or content_type not in STORED_TYPES
-        or not original_name
-        or not uploaded_at
-        or not uploaded_by
-    ):
-        return None
-    return IdentityMetadata(
-        kind=kind,
-        note=row["guest_identity_note"],
-        original_name=original_name,
-        content_type=content_type,
-        uploaded_at=uploaded_at,
-        uploaded_by=uploaded_by,
-    )
+    return metadata_from_row(row, "guest_identity_")
 
 
 def load_guest_identity_file(
@@ -155,10 +133,7 @@ def load_guest_identity_file(
     meta = load_guest_identity(connection, guest_stay_id)
     if blob is None or meta is None:
         return None
-    content = blob["content"]
-    if isinstance(content, memoryview):
-        content = content.tobytes()
-    return bytes(content), meta.content_type
+    return documents.stored_bytes(blob["content"]), meta.content_type
 
 
 def download_name(guest_stay_id: str, content_type: str) -> str:
@@ -166,12 +141,6 @@ def download_name(guest_stay_id: str, content_type: str) -> str:
 
 
 def identity_file_response(content: bytes, content_type: str, guest_stay_id: str) -> Response:
-    filename = download_name(guest_stay_id, content_type)
-    return Response(
-        content=content,
-        media_type=content_type,
-        headers={
-            "Cache-Control": "private, no-store",
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        },
+    return documents.attachment_response(
+        content, content_type, download_name(guest_stay_id, content_type)
     )

@@ -23,17 +23,6 @@ from app.shared.auth.routes import ConnectionDep
 router = APIRouter(prefix="/api/v1", tags=["Resident"])
 
 
-def file_response(content: bytes, content_type: str, filename: str) -> Response:
-    return Response(
-        content=content,
-        media_type=content_type,
-        headers={
-            "Cache-Control": "private, no-store",
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        },
-    )
-
-
 def store_upload(
     connection,
     *,
@@ -86,5 +75,7 @@ def download_my_identity_document(account: ResidentDep, connection: ConnectionDe
     if loaded is None:
         raise missing_document()
     content, content_type = loaded
-    return file_response(content, content_type, download_name(account.id, content_type))
+    return documents.attachment_response(
+        content, content_type, download_name(account.id, content_type)
+    )
 

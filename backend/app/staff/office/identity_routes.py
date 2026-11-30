@@ -15,7 +15,8 @@ from app.residents.identity.documents import (
     missing_document,
     read_identity_upload,
 )
-from app.residents.identity.routes import file_response, store_upload
+from app.residents.identity.routes import store_upload
+from app.shared import documents
 from app.shared.auth.routes import ConnectionDep
 from app.shared.errors import ApiError
 from app.staff.office.routes import OfficeDep
@@ -74,4 +75,6 @@ def download_resident_identity_document(
     if loaded is None:
         raise missing_document()
     content, content_type = loaded
-    return file_response(content, content_type, download_name(resident_id, content_type))
+    return documents.attachment_response(
+        content, content_type, download_name(resident_id, content_type)
+    )

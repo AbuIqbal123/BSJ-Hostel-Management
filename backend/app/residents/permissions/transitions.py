@@ -9,6 +9,9 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from app.shared.status_moves import TransitionRefused as TransitionRefused
+from app.shared.status_moves import move_status
+
 ALLOWED_PERMISSION_TRANSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
         ("pending", "cancelled"),
@@ -25,15 +28,6 @@ ALLOWED_PERMISSION_TRANSITIONS: frozenset[tuple[str, str]] = frozenset(
 _FIELDS = frozenset({"decided_by", "decided_at", "decision_note"})
 _BEFORE = frozenset({"expected_return_at", "departure_at"})
 _RETURNING = "id, type, short_place, resident_id, status"
-
-
-class TransitionRefused(Exception):
-    """This from/to pair is not an allowed permission move."""
-
-    def __init__(self, from_status: str, to_status: str) -> None:
-        self.from_status = from_status
-        self.to_status = to_status
-        super().__init__(f"{from_status} -> {to_status}")
 
 
 def move_permissions(
@@ -54,46 +48,28 @@ def move_permissions(
     Optional filters keep the compare-and-set to one permission, one resident,
     one type, or rows whose before_column is earlier than before_instant.
     """
-    sources = tuple(from_statuses)
-    if not sources:
-        raise ValueError("from_statuses is empty")
-    for source in sources:
-        if (source, to_status) not in ALLOWED_PERMISSION_TRANSITIONS:
-            raise TransitionRefused(source, to_status)
     if (before_column is None) != (before_instant is None):
         raise ValueError("before_column and before_instant are set together")
     if before_column is not None and before_column not in _BEFORE:
         raise ValueError("before_column")
-    assignments = dict(fields or {})
-    if set(assignments) - _FIELDS:
-        raise ValueError("unknown column")
-    set_sql = ["status = ?", "updated_at = ?"]
-    params: list[object] = [to_status, updated_at]
-    for name in sorted(assignments):
-        set_sql.append(f"{name} = ?")
-        params.append(assignments[name])
-    where = [f"status IN ({', '.join('?' for _ in sources)})"]
-    params.extend(sources)
+    match: list[tuple[str, object]] = []
     if permission_id is not None:
-        where.append("id = ?")
-        params.append(permission_id)
+        match.append(("id = ?", permission_id))
     if resident_id is not None:
-        where.append("resident_id = ?")
-        params.append(resident_id)
+        match.append(("resident_id = ?", resident_id))
     if permission_type is not None:
-        where.append("type = ?")
-        params.append(permission_type)
+        match.append(("type = ?", permission_type))
     if before_column is not None:
-        where.append(f"{before_column} < ?")
-        params.append(before_instant)
-    return list(
-        connection.execute(
-            f"""
-            UPDATE permissions
-            SET {", ".join(set_sql)}
-            WHERE {" AND ".join(where)}
-            RETURNING {_RETURNING}
-            """,
-            params,
-        ).fetchall()
+        match.append((f"{before_column} < ?", before_instant))
+    return move_status(
+        connection,
+        table="permissions",
+        allowed=ALLOWED_PERMISSION_TRANSITIONS,
+        settable=_FIELDS,
+        returning=_RETURNING,
+        from_statuses=from_statuses,
+        to_status=to_status,
+        updated_at=updated_at,
+        match=match,
+        fields=fields,
     )

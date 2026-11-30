@@ -42,7 +42,7 @@ from app.residents.guests.records import (
     record_guest_stay,
 )
 from app.residents.notifications.records import record_decision
-from app.shared import clock, push
+from app.shared import clock, documents, push
 from app.shared.auth.routes import ConnectionDep
 from app.shared.errors import ApiError
 from app.shared.schemas import DecisionRequest
@@ -373,14 +373,8 @@ def download_guest_payment_evidence(
     if loaded is None:
         raise ApiError(404, "not_found", "No payment evidence is stored for this stay.")
     content, content_type = loaded
-    filename = download_name(guest_stay_id, content_type)
-    return Response(
-        content=content,
-        media_type=content_type,
-        headers={
-            "Cache-Control": "private, no-store",
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        },
+    return documents.attachment_response(
+        content, content_type, download_name(guest_stay_id, content_type)
     )
 
 
