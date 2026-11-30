@@ -11,6 +11,7 @@ import sqlite3
 import uuid
 from datetime import date, datetime
 
+from app.residents.outings.records import LATE_OUTING_CLAUSE
 from app.shared import clock
 from app.shared.audit import record_audit
 from app.shared.config import get_settings
@@ -194,74 +195,33 @@ def _insert_message(
 
 
 def consider_late_notices(connection: sqlite3.Connection, now_text: str) -> int:
-    """Send late notices for outside outings whose grace has ended.
+    """Send the third-late SMS when a resident's late outings in this
+    academic year reach three.
 
-    A resident whose new late notice brings this academic year's count to
-    three or more gets one third-late SMS for that year. A later late notice
-    does not send it again.
+    No guardian text on the first or second late, and none after the
+    third. The count is late outings, not messages: still outside past
+    grace, or returned after grace. A later late in the same year does
+    not send it again.
     """
     rows = connection.execute(
         """
-        SELECT
-          outings.id AS outing_id,
-          outings.resident_id,
-          outings.expected_return_at,
-          users.full_name AS resident_name,
-          rooms.label AS room,
-          residents.guardian_phone,
-          hall_settings.hall_name,
-          hall_settings.late_sms_template
+        SELECT DISTINCT
+          outings.resident_id
         FROM outings
-        JOIN residents ON residents.user_id = outings.resident_id
-        JOIN users ON users.id = outings.resident_id
-        JOIN rooms ON rooms.id = residents.room_id
-        JOIN hall_settings ON hall_settings.id = 'hall'
         WHERE outings.status = 'outside'
           AND outings.grace_ends_at < ?
-          AND NOT EXISTS (
-            SELECT 1 FROM guardian_messages
-            WHERE outing_id = outings.id AND notice_type = 'late_notice'
-          )
         """,
         (now_text,),
     ).fetchall()
-    sent = 0
-    fresh: list[str] = []
-    for row in rows:
-        local_expected = format_local_stamp(row["expected_return_at"])
-        body = fill_template(
-            row["late_sms_template"],
-            {
-                "resident_name": row["resident_name"],
-                "room": row["room"],
-                "expected_return_local": local_expected,
-                "hall_name": row["hall_name"],
-            },
-        )
-        inserted = _insert_message(
-            connection,
-            outing_id=row["outing_id"],
-            resident_id=row["resident_id"],
-            permission_id=None,
-            year_key=None,
-            digest_hall_date=None,
-            notice_type="late_notice",
-            phone=row["guardian_phone"],
-            body=body,
-            now_text=now_text,
-            summary=f"Late notice recorded for {row['resident_name']}.",
-        )
-        if inserted:
-            sent += 1
-            fresh.append(row["resident_id"])
-    if fresh:
-        _send_third_late_notices(connection, now_text, fresh)
-    return sent
+    fresh = [row["resident_id"] for row in rows]
+    if not fresh:
+        return 0
+    return _send_third_late_notices(connection, now_text, fresh)
 
 
 def _send_third_late_notices(
     connection: sqlite3.Connection, now_text: str, resident_ids: list[str]
-) -> None:
+) -> int:
     settings = connection.execute(
         """
         SELECT academic_year_start, hall_name, third_late_sms_template
@@ -287,18 +247,19 @@ def _send_third_late_notices(
         """,
         resident_ids,
     ).fetchall()
+    sent = 0
     for person in people:
         count = connection.execute(
-            """
+            f"""
             SELECT COUNT(*) AS n
-            FROM guardian_messages
+            FROM outings
             WHERE resident_id = ?
-              AND notice_type = 'late_notice'
-              AND created_at >= ?
+              AND grace_ends_at >= ?
+              AND {LATE_OUTING_CLAUSE}
             """,
-            (person["resident_id"], window_start),
+            (person["resident_id"], window_start, now_text),
         ).fetchone()["n"]
-        if count < _LATE_THRESHOLD:
+        if count != _LATE_THRESHOLD:
             continue
         body = fill_template(
             settings["third_late_sms_template"],
@@ -310,7 +271,7 @@ def _send_third_late_notices(
                 "academic_year": format_hall_day(opening),
             },
         )
-        _insert_message(
+        inserted = _insert_message(
             connection,
             outing_id=None,
             resident_id=person["resident_id"],
@@ -326,6 +287,9 @@ def _send_third_late_notices(
                 f"({count} late returns since {format_hall_day(opening)})."
             ),
         )
+        if inserted:
+            sent += 1
+    return sent
 
 
 def send_return_notice_if_due(

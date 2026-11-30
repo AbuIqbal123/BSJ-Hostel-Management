@@ -152,28 +152,6 @@ def _outing(
     )
 
 
-def _late_row(
-    connection: sqlite3.Connection,
-    message_id: str,
-    outing_id: str,
-    resident_id: str,
-    phone: str,
-    created_at: str,
-) -> None:
-    connection.execute(
-        """
-        INSERT INTO guardian_messages (
-          id, outing_id, resident_id, notice_type, dedupe_key, recipient_phone, body,
-          driver, status, provider_reference, error, created_at
-        ) VALUES (
-          ?, ?, ?, 'late_notice', 'late:' || ?, ?, 'Earlier late.', 'mock', 'sent',
-          'mock-earlier', NULL, ?
-        )
-        """,
-        (message_id, outing_id, resident_id, outing_id, phone, created_at),
-    )
-
-
 def _notice_counts(path: Path) -> dict[tuple[str | None, str], int]:
     connection = sqlite3.connect(path)
     try:
@@ -210,14 +188,10 @@ def test_third_late_in_the_academic_year_texts_the_guardian_once(
             _resident(connection, ZARA_ID, "24-GLLB-119", ROOM_Z, "Zara Ali", "+919876543211", "bsj:v1:zara", "outside")
             # May is before 1 July, so it does not count toward this academic year.
             _outing(connection, "e7700000-0000-4000-8000-000000000013", AISHA_ID, "returned", exited_at="2026-05-15T08:00:00Z", expected="2026-05-15T10:00:00Z", grace="2026-05-15T10:30:00Z", returned_at="2026-05-15T12:00:00Z", hall_date="2026-05-15")
-            _late_row(connection, "aa100000-0000-4000-8000-000000000013", "e7700000-0000-4000-8000-000000000013", AISHA_ID, "+919876543210", "2026-05-15T12:00:00Z")
             _outing(connection, "e7700000-0000-4000-8000-000000000012", AISHA_ID, "returned", exited_at="2026-08-01T08:00:00Z", expected="2026-08-01T10:00:00Z", grace="2026-08-01T10:30:00Z", returned_at="2026-08-01T12:00:00Z", hall_date="2026-08-01")
-            _late_row(connection, "aa100000-0000-4000-8000-000000000012", "e7700000-0000-4000-8000-000000000012", AISHA_ID, "+919876543210", "2026-08-01T12:00:00Z")
             _outing(connection, "e7700000-0000-4000-8000-000000000011", AISHA_ID, "outside", exited_at="2026-09-30T10:00:00Z", expected="2026-09-30T11:30:00Z", grace="2026-09-30T12:00:00Z", returned_at=None, hall_date="2026-09-30")
             _outing(connection, "e7700000-0000-4000-8000-000000000022", ZARA_ID, "returned", exited_at="2026-08-02T08:00:00Z", expected="2026-08-02T10:00:00Z", grace="2026-08-02T10:30:00Z", returned_at="2026-08-02T12:00:00Z", hall_date="2026-08-02")
-            _late_row(connection, "aa100000-0000-4000-8000-000000000022", "e7700000-0000-4000-8000-000000000022", ZARA_ID, "+919876543211", "2026-08-02T12:00:00Z")
             _outing(connection, "e7700000-0000-4000-8000-000000000023", ZARA_ID, "returned", exited_at="2026-09-10T08:00:00Z", expected="2026-09-10T10:00:00Z", grace="2026-09-10T10:30:00Z", returned_at="2026-09-10T12:00:00Z", hall_date="2026-09-10")
-            _late_row(connection, "aa100000-0000-4000-8000-000000000023", "e7700000-0000-4000-8000-000000000023", ZARA_ID, "+919876543211", "2026-09-10T12:00:00Z")
             _outing(connection, "e7700000-0000-4000-8000-000000000021", ZARA_ID, "outside", exited_at="2026-09-30T09:00:00Z", expected="2026-09-30T11:00:00Z", grace="2026-09-30T11:30:00Z", returned_at=None, hall_date="2026-09-30")
             connection.commit()
         finally:
@@ -227,9 +201,11 @@ def test_third_late_in_the_academic_year_texts_the_guardian_once(
         late = client.get("/api/v1/register/late", headers=_bearer(warden))
         assert late.status_code == 200
         counts = _notice_counts(database_path)
-        assert counts[(AISHA_ID, "late_notice")] == 3
+        # Aisha is on her second late this year: no guardian text at all.
+        assert (AISHA_ID, "late_notice") not in counts
         assert (AISHA_ID, "third_late") not in counts
-        assert counts[(ZARA_ID, "late_notice")] == 3
+        # Zara is on her third late this year: exactly one text, the third-late one.
+        assert (ZARA_ID, "late_notice") not in counts
         assert counts[(ZARA_ID, "third_late")] == 1
 
         connection = sqlite3.connect(database_path)
@@ -276,7 +252,8 @@ def test_third_late_in_the_academic_year_texts_the_guardian_once(
         again = client.get("/api/v1/register/late", headers=_bearer(warden))
         assert again.status_code == 200
         counts = _notice_counts(database_path)
-        assert counts[(ZARA_ID, "late_notice")] == 4
+        # A fourth late in the same year sends nothing more.
+        assert (ZARA_ID, "late_notice") not in counts
         assert counts[(ZARA_ID, "third_late")] == 1
 
 

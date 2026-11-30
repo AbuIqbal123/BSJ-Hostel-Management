@@ -118,6 +118,8 @@ The resident phone home greets her with her first given name on one line and sho
 
 **Critical states:** empty late; heavy late; outside within grace vs late; suspended excluded from presence counts.
 
+Guardian texts: the guardian is texted only on the third late return in the academic year, with one third-late message. The first and second late returns send no text, and a late return sends no second text. The resident record shows the guardian as told only when that message was sent.
+
 **Success:** duty warden can answer "is she in?" and "who is late?" without spreadsheets.
 
 Provost may also export CSV via `GET /api/v1/admin/register/export`.

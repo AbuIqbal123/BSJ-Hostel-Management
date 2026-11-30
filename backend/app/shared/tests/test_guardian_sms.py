@@ -125,7 +125,61 @@ def issue_late_outside(path: Path) -> None:
         connection.close()
 
 
-def test_mock_late_and_return_notices(database_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _prior_late_outing(
+    connection: sqlite3.Connection,
+    outing_id: str,
+    *,
+    exited_at: str,
+    expected: str,
+    grace: str,
+    returned_at: str,
+    hall_date: str,
+) -> None:
+    connection.execute(
+        """
+        INSERT INTO outings (
+          id, resident_id, permission_id, type, status, destination_id, place,
+          expected_return_at, grace_ends_at, exited_at, exit_recorded_by,
+          returned_at, return_recorded_by, created_at, updated_at, cancelled_at, hall_date
+        ) VALUES (
+          ?, ?, NULL, 'ordinary', 'returned', NULL, 'Maulana Azad Library',
+          ?, ?, ?, ?,
+          ?, ?, ?, ?, NULL, ?
+        )
+        """,
+        (
+            outing_id,
+            RESIDENT_ID,
+            expected,
+            grace,
+            exited_at,
+            GATE_ID,
+            returned_at,
+            GATE_ID,
+            exited_at,
+            returned_at,
+            hall_date,
+        ),
+    )
+
+
+def _guardian_rows(path: Path, outing_id: str) -> list[sqlite3.Row]:
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    try:
+        return connection.execute(
+            """
+            SELECT notice_type, status FROM guardian_messages
+            WHERE outing_id = ? OR resident_id = ?
+            ORDER BY notice_type
+            """,
+            (outing_id, RESIDENT_ID),
+        ).fetchall()
+    finally:
+        connection.close()
+
+
+def test_first_late_sends_no_guardian_notice(database_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.main import app
     from app.shared import clock
 
@@ -141,26 +195,8 @@ def test_mock_late_and_return_notices(database_path: Path, monkeypatch: pytest.M
         assert late_page.status_code == 200
         assert late_page.json()["total"] >= 1
 
-        connection = sqlite3.connect(database_path)
-        connection.row_factory = sqlite3.Row
-        try:
-            late = connection.execute(
-                """
-                SELECT notice_type, status, driver, body, recipient_phone
-                FROM guardian_messages
-                WHERE outing_id = ? AND notice_type = 'late_notice'
-                """,
-                (OUTING_ID,),
-            ).fetchone()
-            assert late is not None
-            assert late["status"] == "sent"
-            assert late["driver"] == "mock"
-            assert late["recipient_phone"] == "+919876543210"
-            assert "Begum Sultan Jahan Hall" in late["body"]
-            assert "Aisha Khan" in late["body"]
-            assert "B-204" in late["body"]
-        finally:
-            connection.close()
+        # A first late texts nobody: no late notice on the register read.
+        assert _guardian_rows(database_path, OUTING_ID) == []
 
         gate = _sign_in(client, "gate.fatima", role_credential("gate"))
         scan_body: dict[str, str] = {}
@@ -174,39 +210,25 @@ def test_mock_late_and_return_notices(database_path: Path, monkeypatch: pytest.M
         assert returned.json()["outcome"] == "return_recorded"
         assert returned.json()["return_record"]["return_timeliness"] == "late"
 
+        # No return notice either: the guardian was never told she was late.
+        assert _guardian_rows(database_path, OUTING_ID) == []
+
+        # The student herself is still told: one late row in her inbox.
         connection = sqlite3.connect(database_path)
-        connection.row_factory = sqlite3.Row
         try:
-            notices = connection.execute(
+            late_rows = connection.execute(
                 """
-                SELECT notice_type, status, body
-                FROM guardian_messages
-                WHERE outing_id = ?
-                ORDER BY notice_type
+                SELECT COUNT(*) FROM resident_notifications
+                WHERE kind = 'resident_late' AND record_id = ?
                 """,
                 (OUTING_ID,),
-            ).fetchall()
-            types = {row["notice_type"]: row for row in notices}
-            assert set(types) == {"late_notice", "return_notice"}
-            assert types["return_notice"]["status"] == "sent"
-            assert "Begum Sultan Jahan Hall" in types["return_notice"]["body"]
-            assert "returned" in types["return_notice"]["body"].lower()
-            audit = connection.execute(
-                """
-                SELECT action FROM audit_log
-                WHERE action IN ('sms.late_notice', 'sms.return_notice')
-                ORDER BY action
-                """
-            ).fetchall()
-            assert [row["action"] for row in audit] == [
-                "sms.late_notice",
-                "sms.return_notice",
-            ]
+            ).fetchone()[0]
         finally:
             connection.close()
+        assert late_rows == 1
 
 
-def test_return_sends_late_notice_when_the_register_was_not_opened(
+def test_return_without_register_read_sends_no_guardian_notice(
     database_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app.main import app
@@ -224,22 +246,64 @@ def test_return_sends_late_notice_when_the_register_was_not_opened(
         )
         assert returned.status_code == 200
         assert returned.json()["return_record"]["return_timeliness"] == "late"
+        assert _guardian_rows(database_path, OUTING_ID) == []
+
+
+def test_third_late_return_sends_no_return_notice(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock(NOW).utc_now)
+    with TestClient(app) as client:
+        assert client.get("/health").json() == {"status": "ok"}
+        issue_late_outside(database_path)
         connection = sqlite3.connect(database_path)
-        connection.row_factory = sqlite3.Row
         try:
-            notices = connection.execute(
-                """
-                SELECT notice_type, status
-                FROM guardian_messages
-                WHERE outing_id = ?
-                ORDER BY notice_type
-                """,
-                (OUTING_ID,),
-            ).fetchall()
+            connection.execute("PRAGMA foreign_keys=ON;")
+            _prior_late_outing(
+                connection,
+                "e7700000-0000-4000-8000-000000000031",
+                exited_at="2026-08-02T08:00:00Z",
+                expected="2026-08-02T10:00:00Z",
+                grace="2026-08-02T10:30:00Z",
+                returned_at="2026-08-02T12:00:00Z",
+                hall_date="2026-08-02",
+            )
+            _prior_late_outing(
+                connection,
+                "e7700000-0000-4000-8000-000000000032",
+                exited_at="2026-09-10T08:00:00Z",
+                expected="2026-09-10T10:00:00Z",
+                grace="2026-09-10T10:30:00Z",
+                returned_at="2026-09-10T12:00:00Z",
+                hall_date="2026-09-10",
+            )
+            connection.commit()
         finally:
             connection.close()
-        assert [row["notice_type"] for row in notices] == ["late_notice", "return_notice"]
-        assert {row["status"] for row in notices} == {"sent"}
+
+        warden = _sign_in(client, "warden.sara", role_credential("warden"))
+        late_page = client.get("/api/v1/register/late", headers=_bearer(warden))
+        assert late_page.status_code == 200
+
+        # Third late this year: exactly one guardian text, the third-late one.
+        rows = _guardian_rows(database_path, OUTING_ID)
+        assert [(row["notice_type"], row["status"]) for row in rows] == [("third_late", "sent")]
+
+        gate = _sign_in(client, "gate.fatima", role_credential("gate"))
+        returned = client.post(
+            "/api/v1/gate/scans",
+            json={"qr_payload": QR},
+            headers=_bearer(gate),
+        )
+        assert returned.status_code == 200
+        assert returned.json()["return_record"]["return_timeliness"] == "late"
+
+        # The return adds no second text: still exactly the one third-late text.
+        rows = _guardian_rows(database_path, OUTING_ID)
+        assert [(row["notice_type"], row["status"]) for row in rows] == [("third_late", "sent")]
 
 
 def test_duplicate_notice_does_not_drop_the_return(database_path: Path) -> None:

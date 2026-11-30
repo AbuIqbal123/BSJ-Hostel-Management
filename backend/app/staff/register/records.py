@@ -7,9 +7,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from app.residents.outings.records import OUTING_SELECT, OutingBody, outing_from_row
+from app.residents.outings.records import (
+    LATE_NOW_CLAUSE,
+    LATE_OUTING_CLAUSE,
+    LATE_PAST_CLAUSE,
+    OUTING_SELECT,
+    OutingBody,
+    outing_from_row,
+)
 from app.shared import clock
 from app.shared.like import like_contains
+from app.shared.sms import academic_year_opening
 
 
 RegisterState = Literal["inside", "outside", "late"]
@@ -331,7 +339,11 @@ def load_open_outing(
 
 
 def guardian_notice_for(
-    connection: sqlite3.Connection, *, outing: OutingBody | None, state: RegisterState
+    connection: sqlite3.Connection,
+    *,
+    outing: OutingBody | None,
+    state: RegisterState,
+    resident_id: str,
 ) -> GuardianNotice:
     if outing is None or state != "late":
         return "not_due"
@@ -345,11 +357,31 @@ def guardian_notice_for(
         """,
         (outing.id,),
     ).fetchone()
-    if row is None:
-        return "not_due"
-    if row["status"] == "sent":
+    if row is not None and row["status"] == "sent":
         return "sent"
-    return "failed"
+    # The third-late message is per resident per year and carries no outing,
+    # so a late that is the third this year is also a told guardian.
+    settings = connection.execute(
+        "SELECT academic_year_start FROM hall_settings WHERE id = 'hall'"
+    ).fetchone()
+    opening = academic_year_opening(
+        clock.hall_calendar_date(_now_text()), settings["academic_year_start"]
+    )
+    third = connection.execute(
+        """
+        SELECT status
+        FROM guardian_messages
+        WHERE resident_id = ? AND notice_type = 'third_late' AND year_key = ?
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+        """,
+        (resident_id, opening.isoformat()),
+    ).fetchone()
+    if third is not None and third["status"] == "sent":
+        return "sent"
+    if row is not None or third is not None:
+        return "failed"
+    return "not_due"
 
 
 def load_resident_record(connection: sqlite3.Connection, resident_id: str) -> ResidentRecord | None:
@@ -389,7 +421,9 @@ def load_resident_record(connection: sqlite3.Connection, resident_id: str) -> Re
         state=state,
         outing=outing,
         guardian_name=row["guardian_name"],
-        guardian_notice=guardian_notice_for(connection, outing=outing, state=state),
+        guardian_notice=guardian_notice_for(
+            connection, outing=outing, state=state, resident_id=resident_id
+        ),
     )
 
 
@@ -436,16 +470,14 @@ def list_late_returns(
 ) -> LateReturnPage:
     """Outings past grace: still outside (now) or returned after grace (past)."""
     now_text = _now_text()
-    now_clause = "(outings.status = 'outside' AND outings.grace_ends_at < ?)"
-    past_clause = "(outings.status = 'returned' AND outings.returned_at > outings.grace_ends_at)"
     params: list[object] = []
     if state == "now":
-        filters = [now_clause]
+        filters = [LATE_NOW_CLAUSE]
         params.append(now_text)
     elif state == "past":
-        filters = [past_clause]
+        filters = [LATE_PAST_CLAUSE]
     else:
-        filters = [f"({now_clause} OR {past_clause})"]
+        filters = [LATE_OUTING_CLAUSE]
         params.append(now_text)
     if source is not None:
         filters.append("outings.type = ?")

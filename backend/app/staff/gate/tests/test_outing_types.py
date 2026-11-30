@@ -204,7 +204,8 @@ def test_outside_resident_keeps_the_qr_after_the_permission_window_and_late_retu
         ).fetchone()[0]
     finally:
         connection.close()
-    assert notices == ["late_notice", "return_notice"]
+    # A first late texts the guardian nothing: no late notice, no return notice.
+    assert notices == []
     assert status == "completed"
     warden = sign_in(client, "warden.sara", role_credential("warden"))
     past = client.get(
