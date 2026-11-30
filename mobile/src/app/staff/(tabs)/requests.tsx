@@ -43,7 +43,6 @@ import { text } from "@/theme/text";
 type Tab = "permissions" | "guests";
 type Item = { tab: "permissions"; row: PermissionReview } | { tab: "guests"; row: GuestReview };
 type Section = { key: string; title: string; data: Item[] };
-type Counts = { permissions: number; guests: number; late: number; home: number };
 
 function requestListKey(tab: Tab, kind: PermissionKind | null, blockId: string | null, q: string): string {
   return `${tab}|${kind ?? ""}|${blockId ?? ""}|${q.trim().slice(0, 80)}`;
@@ -161,7 +160,6 @@ export default function RequestsScreen() {
   const [blocks, setBlocks] = useState<HallBlock[]>([]);
   const [query, setQuery] = useState("");
   const q = useDebouncedValue(query);
-  const [, setCounts] = useState<Counts | null>(null);
   const [open, setOpen] = useState<Item | null>(null);
   const [guestFacts, setGuestFacts] = useState<Fact[] | null>(null);
   const [identityFact, setIdentityFact] = useState<string | null>(null);
@@ -200,30 +198,19 @@ export default function RequestsScreen() {
     }, [staffRequest]),
   });
 
-  const loadCounts = useCallback(async () => {
-    const [summary, late, home, guests] = await Promise.all([
-      staffRequest("/register/summary"),
-      staffRequest(permissionPath("late_night", blockId, 0)),
-      staffRequest(permissionPath("home_going", blockId, 0)),
-      staffRequest(guestPath(blockId, 0, "")),
-    ]);
+  // The block filter needs the block list; the pending counts this call used
+  // to compute were never shown, so only the blocks are kept.
+  const loadBlocks = useCallback(async () => {
+    const summary = await staffRequest("/register/summary");
     const parsed = summary.ok ? readSummary(summary.data) : null;
     if (parsed) {
       setBlocks(parsed.blocks);
     }
-    const lateCount = late.ok ? readTotal(late.data) : 0;
-    const homeCount = home.ok ? readTotal(home.data) : 0;
-    setCounts({
-      permissions: blockId ? lateCount + homeCount : (parsed?.pendingPermissions ?? lateCount + homeCount),
-      guests: guests.ok ? readTotal(guests.data) : (parsed?.pendingGuests ?? 0),
-      late: lateCount,
-      home: homeCount,
-    });
-  }, [blockId, staffRequest]);
+  }, [staffRequest]);
 
   useEffect(() => {
-    void loadCounts();
-  }, [loadCounts]);
+    void loadBlocks();
+  }, [loadBlocks]);
 
   const openItem = useCallback(
     (item: Item) => {
@@ -326,10 +313,9 @@ export default function RequestsScreen() {
           return { ...state, rows, total };
         });
         setOpen(null);
-        void loadCounts();
       });
     },
-    [blockId, decideCue, kind, list, loadCounts, open, q, staffRequest, tab],
+    [blockId, decideCue, kind, list, open, q, staffRequest, tab],
   );
 
   const rows = list.rows ?? [];

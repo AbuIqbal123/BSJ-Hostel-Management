@@ -167,12 +167,12 @@ export default function OfficeAudit() {
       <PagedList
         rows={list.rows}
         error={list.error}
-        pageError={null}
+        pageError={list.pageError}
         showListSkeleton={list.showListSkeleton}
         showPageSkeleton={false}
         filling={list.filling}
         onRetry={list.retry}
-        onRetryPage={() => undefined}
+        onRetryPage={() => list.loadNext(true)}
         empty="No matching audit lines"
       >
         {!list.showListSkeleton && selected ? (

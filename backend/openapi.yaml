@@ -632,7 +632,7 @@ paths:
       operationId: list_resident_notifications
       summary: Her inbox, newest first, one page
       description: |
-        Caller: resident. Rows written for her when the provost
+        Caller: resident. Rows written for her when a warden or the provost
         approved or declined her permission or guest stay, when a roommate
         is asked to decide a guest stay, when that roommate decides, and
         when an outing of hers passed grace while she was out
@@ -1066,10 +1066,10 @@ paths:
         while the stay is still pending. `notice_kind` names it:
         `guest_stay_roommate_decided` (the host, one row per roommate),
         `guest_stay_roommate_recorded` (the roommate who decided), or
-        `guest_stay_decided` (the provost's approval or rejection, unchanged).
+        `guest_stay_decided` (the hall-office approval or rejection, unchanged).
         `who` is still the guest name. `guest_stay_id` is the stay that line
         opens. `host_name` is the host. `actor_name` is the roommate, or the
-        provost on `guest_stay_decided`. `decision` is `approved` or
+        warden or the provost who decided on `guest_stay_decided`. `decision` is `approved` or
         `rejected`. `started_at` and `ended_at` are that stay's dates. Other
         rows leave those fields null.
 
@@ -1175,7 +1175,7 @@ paths:
       description: |
         Active catalog. Named places are alphabetical, ignoring capitals. The
         free-text choice, Other, is always last. Any signed-in user may read
-        it. The provost edits it. A retired destination stays on file and is
+        it. A warden or the provost edits it. A retired destination stays on file and is
         left off this list.
       responses:
         "200":
@@ -1479,7 +1479,7 @@ paths:
       operationId: submit_permission
       summary: Request late-night or home going
       description: |
-        Caller: resident. The provost decides later. Also expires this resident's unused approved permissions whose
+        Caller: resident. A warden or the provost decides later. Also expires this resident's unused approved permissions whose
         expected return has passed, and waiting permissions whose departure is past the submit clock skew. Submitting does
         not let the resident leave. The hall pass can be used for this permission
         only after it is approved and the gate scans it inside the use window.
@@ -1719,7 +1719,7 @@ paths:
         is absent. Newest first. Each item is a GuestStaySummary card, including the
         host's name and room. Her own stays are absent. A stay leaves this
         list once she has decided, even while it is still pending on the
-        provost.
+        hall office.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -1744,11 +1744,11 @@ paths:
         Caller: resident who is a current roommate of the host.
 
         Her yes or no is stored as a roommate decision. The stay stays
-        `pending` until every roommate required now and the provost have
+        `pending` until every roommate required now and the hall office have
         approved. Her no rejects the stay at once and leaves the staff
-        decision empty. Her yes approves the stay only when the provost has
+        decision empty. Her yes approves the stay only when the hall office has
         already approved and no other current roommate is still required;
-        `decided_by` is then that provost. Someone who is not a current
+        `decided_by` is then that warden or provost. Someone who is not a current
         roommate receives 403 `forbidden`. A missing stay receives 404
         `not_found`. A stay that is not pending receives 409 `not_pending`.
         The same roommate deciding again while the stay is still pending
@@ -1807,7 +1807,7 @@ paths:
       description: |
         Caller: resident, and only for a stay they host. The body includes
         each recorded decision and whether the stay is still waiting on a
-        roommate or the provost.
+        roommate or the hall office.
       parameters:
         - $ref: "#/components/parameters/GuestStayId"
       responses:
@@ -5354,7 +5354,7 @@ components:
         permissions_rejected:
           type: integer
           minimum: 0
-          description: Permissions the provost rejected.
+          description: Permissions a warden or the provost rejected.
         ordinary_returns:
           type: integer
           minimum: 0
@@ -5779,8 +5779,8 @@ components:
         actor_name:
           type: [string, "null"]
           description: |
-            The roommate on `guest_stay_roommate_decided`, or the provost on
-            `guest_stay_decided`. Null otherwise.
+            The roommate on `guest_stay_roommate_decided`, or the warden or
+            the provost who decided on `guest_stay_decided`. Null otherwise.
         decision:
           type: [string, "null"]
           enum: [approved, rejected, null]
@@ -6201,7 +6201,7 @@ components:
           oneOf:
             - type: string
             - type: "null"
-          description: Display name of the provost who decided. Not a user id. Empty while waiting.
+          description: Display name of the warden or the provost who decided. Not a user id. Empty while waiting.
           example: Sara Malik
         created_at:
           type: string
@@ -6427,7 +6427,7 @@ components:
             - type: string
               format: uuid
             - type: "null"
-          description: UUID of the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once the provost approves or rejects.
+          description: UUID of the warden or the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once a warden or the provost approves or rejects.
         decisions:
           type: array
           description: |

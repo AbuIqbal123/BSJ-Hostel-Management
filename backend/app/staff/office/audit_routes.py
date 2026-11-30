@@ -1,4 +1,4 @@
-"""Provost audit log."""
+"""Hall-office audit log."""
 
 from __future__ import annotations
 

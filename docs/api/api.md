@@ -1075,7 +1075,7 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 **Who.** resident. Bearer access token.
 
-Caller: resident. Rows written for her when the provost
+Caller: resident. Rows written for her when a warden or the provost
 approved or declined her permission or guest stay, when a roommate
 is asked to decide a guest stay, when that roommate decides, and
 when an outing of hers passed grace while she was out
@@ -1654,10 +1654,10 @@ A guest-stay decision is its own row as soon as it is recorded, even
 while the stay is still pending. `notice_kind` names it:
 `guest_stay_roommate_decided` (the host, one row per roommate),
 `guest_stay_roommate_recorded` (the roommate who decided), or
-`guest_stay_decided` (the provost's approval or rejection, unchanged).
+`guest_stay_decided` (the hall-office approval or rejection, unchanged).
 `who` is still the guest name. `guest_stay_id` is the stay that line
 opens. `host_name` is the host. `actor_name` is the roommate, or the
-provost on `guest_stay_decided`. `decision` is `approved` or
+warden or the provost who decided on `guest_stay_decided`. `decision` is `approved` or
 `rejected`. `started_at` and `ended_at` are that stay's dates. Other
 rows leave those fields null.
 
@@ -1751,7 +1751,7 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 Active catalog. Named places are alphabetical, ignoring capitals. The
 free-text choice, Other, is always last. Any signed-in user may read
-it. The provost edits it. A retired destination stays on file and is
+it. A warden or the provost edits it. A retired destination stays on file and is
 left off this list.
 
 **Responses**
@@ -2301,7 +2301,7 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 **Who.** resident. Bearer access token.
 
-Caller: resident. The provost decides later. Also expires this resident's unused approved permissions whose
+Caller: resident. A warden or the provost decides later. Also expires this resident's unused approved permissions whose
 expected return has passed, and waiting permissions whose departure is past the submit clock skew. Submitting does
 not let the resident leave. The hall pass can be used for this permission
 only after it is approved and the gate scans it inside the use window.
@@ -2391,7 +2391,7 @@ Body: [Permission](#schema-permission).
 | `expected_return_at` | yes | date-time |  |
 | `decision_note` | no | string or null |  |
 | `decided_at` | no | date-time or null |  |
-| `decided_by` | no | string or null | Display name of the provost who decided. Not a user id. Empty while waiting. |
+| `decided_by` | no | string or null | Display name of the warden or the provost who decided. Not a user id. Empty while waiting. |
 | `created_at` | yes | date-time |  |
 
 #### 401
@@ -2450,7 +2450,7 @@ Body: [Permission](#schema-permission).
 | `expected_return_at` | yes | date-time |  |
 | `decision_note` | no | string or null |  |
 | `decided_at` | no | date-time or null |  |
-| `decided_by` | no | string or null | Display name of the provost who decided. Not a user id. Empty while waiting. |
+| `decided_by` | no | string or null | Display name of the warden or the provost who decided. Not a user id. Empty while waiting. |
 | `created_at` | yes | date-time |  |
 
 #### 401
@@ -2538,7 +2538,7 @@ Body: [Permission](#schema-permission).
 | `expected_return_at` | yes | date-time |  |
 | `decision_note` | no | string or null |  |
 | `decided_at` | no | date-time or null |  |
-| `decided_by` | no | string or null | Display name of the provost who decided. Not a user id. Empty while waiting. |
+| `decided_by` | no | string or null | Display name of the warden or the provost who decided. Not a user id. Empty while waiting. |
 | `created_at` | yes | date-time |  |
 
 #### 401
@@ -2609,7 +2609,7 @@ Body: [Permission](#schema-permission).
 | `expected_return_at` | yes | date-time |  |
 | `decision_note` | no | string or null |  |
 | `decided_at` | no | date-time or null |  |
-| `decided_by` | no | string or null | Display name of the provost who decided. Not a user id. Empty while waiting. |
+| `decided_by` | no | string or null | Display name of the warden or the provost who decided. Not a user id. Empty while waiting. |
 | `created_at` | yes | date-time |  |
 
 #### 401
@@ -2772,7 +2772,7 @@ Body: [PermissionReview](#schema-permissionreview).
 | `expected_return_at` | yes | date-time |  |
 | `decision_note` | no | string or null |  |
 | `decided_at` | no | date-time or null |  |
-| `decided_by` | no | string or null | Display name of the provost who decided. Not a user id. Empty while waiting. |
+| `decided_by` | no | string or null | Display name of the warden or the provost who decided. Not a user id. Empty while waiting. |
 | `created_at` | yes | date-time |  |
 | `resident_id` | yes | uuid |  |
 | `resident_name` | yes | string |  |
@@ -2862,7 +2862,7 @@ Body: [PermissionReview](#schema-permissionreview).
 | `expected_return_at` | yes | date-time |  |
 | `decision_note` | no | string or null |  |
 | `decided_at` | no | date-time or null |  |
-| `decided_by` | no | string or null | Display name of the provost who decided. Not a user id. Empty while waiting. |
+| `decided_by` | no | string or null | Display name of the warden or the provost who decided. Not a user id. Empty while waiting. |
 | `created_at` | yes | date-time |  |
 | `resident_id` | yes | uuid |  |
 | `resident_name` | yes | string |  |
@@ -3036,7 +3036,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_note` | no | string or null | Off-system payment proof (transaction reference, who collected cash, screenshot mention, and similar). Set when payment is marked paid; null when unpaid. |
 | `bucket` | yes | `pending` or `upcoming` or `expected` or `not_expected` or `in_hall` or `should_have_left` or `departed` or `rejected` or `cancelled` |  |
 | `decision_note` | no | string or null |  |
-| `decided_by` | no | uuid or null | UUID of the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once the provost approves or rejects. |
+| `decided_by` | no | uuid or null | UUID of the warden or the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once a warden or the provost approves or rejects. |
 | `decisions` | yes | list of [GuestStayDecision](#schema-gueststaydecision) | Recorded yeses and nos for this stay, oldest first. Empty when nobody has decided yet. A roommate's no is here even though `decided_by` stays empty. |
 | `roommate_approval_required` | yes | boolean | True when another active resident currently shares the host's room. |
 | `waiting_on_roommate` | yes | boolean | True while the stay is pending and a current roommate has not yet approved. False when she has no roommate, after every current roommate has approved, or once the stay is no longer pending. |
@@ -3085,7 +3085,7 @@ host has stored the guest's identity document. A stay with no document
 is absent. Newest first. Each item is a GuestStaySummary card, including the
 host's name and room. Her own stays are absent. A stay leaves this
 list once she has decided, even while it is still pending on the
-provost.
+hall office.
 
 **Parameters**
 
@@ -3131,11 +3131,11 @@ Body: [ErrorResponse](#schema-errorresponse).
 Caller: resident who is a current roommate of the host.
 
 Her yes or no is stored as a roommate decision. The stay stays
-`pending` until every roommate required now and the provost have
+`pending` until every roommate required now and the hall office have
 approved. Her no rejects the stay at once and leaves the staff
-decision empty. Her yes approves the stay only when the provost has
+decision empty. Her yes approves the stay only when the hall office has
 already approved and no other current roommate is still required;
-`decided_by` is then that provost. Someone who is not a current
+`decided_by` is then that warden or provost. Someone who is not a current
 roommate receives 403 `forbidden`. A missing stay receives 404
 `not_found`. A stay that is not pending receives 409 `not_pending`.
 The same roommate deciding again while the stay is still pending
@@ -3191,7 +3191,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_note` | no | string or null | Off-system payment proof (transaction reference, who collected cash, screenshot mention, and similar). Set when payment is marked paid; null when unpaid. |
 | `bucket` | yes | `pending` or `upcoming` or `expected` or `not_expected` or `in_hall` or `should_have_left` or `departed` or `rejected` or `cancelled` |  |
 | `decision_note` | no | string or null |  |
-| `decided_by` | no | uuid or null | UUID of the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once the provost approves or rejects. |
+| `decided_by` | no | uuid or null | UUID of the warden or the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once a warden or the provost approves or rejects. |
 | `decisions` | yes | list of [GuestStayDecision](#schema-gueststaydecision) | Recorded yeses and nos for this stay, oldest first. Empty when nobody has decided yet. A roommate's no is here even though `decided_by` stays empty. |
 | `roommate_approval_required` | yes | boolean | True when another active resident currently shares the host's room. |
 | `waiting_on_roommate` | yes | boolean | True while the stay is pending and a current roommate has not yet approved. False when she has no roommate, after every current roommate has approved, or once the stay is no longer pending. |
@@ -3248,7 +3248,7 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 Caller: resident, and only for a stay they host. The body includes
 each recorded decision and whether the stay is still waiting on a
-roommate or the provost.
+roommate or the hall office.
 
 **Parameters**
 
@@ -3281,7 +3281,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_note` | no | string or null | Off-system payment proof (transaction reference, who collected cash, screenshot mention, and similar). Set when payment is marked paid; null when unpaid. |
 | `bucket` | yes | `pending` or `upcoming` or `expected` or `not_expected` or `in_hall` or `should_have_left` or `departed` or `rejected` or `cancelled` |  |
 | `decision_note` | no | string or null |  |
-| `decided_by` | no | uuid or null | UUID of the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once the provost approves or rejects. |
+| `decided_by` | no | uuid or null | UUID of the warden or the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once a warden or the provost approves or rejects. |
 | `decisions` | yes | list of [GuestStayDecision](#schema-gueststaydecision) | Recorded yeses and nos for this stay, oldest first. Empty when nobody has decided yet. A roommate's no is here even though `decided_by` stays empty. |
 | `roommate_approval_required` | yes | boolean | True when another active resident currently shares the host's room. |
 | `waiting_on_roommate` | yes | boolean | True while the stay is pending and a current roommate has not yet approved. False when she has no roommate, after every current roommate has approved, or once the stay is no longer pending. |
@@ -3394,7 +3394,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_note` | no | string or null | Off-system payment proof (transaction reference, who collected cash, screenshot mention, and similar). Set when payment is marked paid; null when unpaid. |
 | `bucket` | yes | `pending` or `upcoming` or `expected` or `not_expected` or `in_hall` or `should_have_left` or `departed` or `rejected` or `cancelled` |  |
 | `decision_note` | no | string or null |  |
-| `decided_by` | no | uuid or null | UUID of the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once the provost approves or rejects. |
+| `decided_by` | no | uuid or null | UUID of the warden or the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once a warden or the provost approves or rejects. |
 | `decisions` | yes | list of [GuestStayDecision](#schema-gueststaydecision) | Recorded yeses and nos for this stay, oldest first. Empty when nobody has decided yet. A roommate's no is here even though `decided_by` stays empty. |
 | `roommate_approval_required` | yes | boolean | True when another active resident currently shares the host's room. |
 | `waiting_on_roommate` | yes | boolean | True while the stay is pending and a current roommate has not yet approved. False when she has no roommate, after every current roommate has approved, or once the stay is no longer pending. |
@@ -3482,7 +3482,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_note` | no | string or null | Off-system payment proof (transaction reference, who collected cash, screenshot mention, and similar). Set when payment is marked paid; null when unpaid. |
 | `bucket` | yes | `pending` or `upcoming` or `expected` or `not_expected` or `in_hall` or `should_have_left` or `departed` or `rejected` or `cancelled` |  |
 | `decision_note` | no | string or null |  |
-| `decided_by` | no | uuid or null | UUID of the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once the provost approves or rejects. |
+| `decided_by` | no | uuid or null | UUID of the warden or the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once a warden or the provost approves or rejects. |
 | `decisions` | yes | list of [GuestStayDecision](#schema-gueststaydecision) | Recorded yeses and nos for this stay, oldest first. Empty when nobody has decided yet. A roommate's no is here even though `decided_by` stays empty. |
 | `roommate_approval_required` | yes | boolean | True when another active resident currently shares the host's room. |
 | `waiting_on_roommate` | yes | boolean | True while the stay is pending and a current roommate has not yet approved. False when she has no roommate, after every current roommate has approved, or once the stay is no longer pending. |
@@ -3819,7 +3819,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_note` | no | string or null | Off-system payment proof (transaction reference, who collected cash, screenshot mention, and similar). Set when payment is marked paid; null when unpaid. |
 | `bucket` | yes | `pending` or `upcoming` or `expected` or `not_expected` or `in_hall` or `should_have_left` or `departed` or `rejected` or `cancelled` |  |
 | `decision_note` | no | string or null |  |
-| `decided_by` | no | uuid or null | UUID of the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once the provost approves or rejects. |
+| `decided_by` | no | uuid or null | UUID of the warden or the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once a warden or the provost approves or rejects. |
 | `decisions` | yes | list of [GuestStayDecision](#schema-gueststaydecision) | Recorded yeses and nos for this stay, oldest first. Empty when nobody has decided yet. A roommate's no is here even though `decided_by` stays empty. |
 | `roommate_approval_required` | yes | boolean | True when another active resident currently shares the host's room. |
 | `waiting_on_roommate` | yes | boolean | True while the stay is pending and a current roommate has not yet approved. False when she has no roommate, after every current roommate has approved, or once the stay is no longer pending. |
@@ -4015,7 +4015,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_note` | no | string or null | Off-system payment proof (transaction reference, who collected cash, screenshot mention, and similar). Set when payment is marked paid; null when unpaid. |
 | `bucket` | yes | `pending` or `upcoming` or `expected` or `not_expected` or `in_hall` or `should_have_left` or `departed` or `rejected` or `cancelled` |  |
 | `decision_note` | no | string or null |  |
-| `decided_by` | no | uuid or null | UUID of the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once the provost approves or rejects. |
+| `decided_by` | no | uuid or null | UUID of the warden or the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once a warden or the provost approves or rejects. |
 | `decisions` | yes | list of [GuestStayDecision](#schema-gueststaydecision) | Recorded yeses and nos for this stay, oldest first. Empty when nobody has decided yet. A roommate's no is here even though `decided_by` stays empty. |
 | `roommate_approval_required` | yes | boolean | True when another active resident currently shares the host's room. |
 | `waiting_on_roommate` | yes | boolean | True while the stay is pending and a current roommate has not yet approved. False when she has no roommate, after every current roommate has approved, or once the stay is no longer pending. |
@@ -4121,7 +4121,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_note` | no | string or null | Off-system payment proof (transaction reference, who collected cash, screenshot mention, and similar). Set when payment is marked paid; null when unpaid. |
 | `bucket` | yes | `pending` or `upcoming` or `expected` or `not_expected` or `in_hall` or `should_have_left` or `departed` or `rejected` or `cancelled` |  |
 | `decision_note` | no | string or null |  |
-| `decided_by` | no | uuid or null | UUID of the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once the provost approves or rejects. |
+| `decided_by` | no | uuid or null | UUID of the warden or the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once a warden or the provost approves or rejects. |
 | `decisions` | yes | list of [GuestStayDecision](#schema-gueststaydecision) | Recorded yeses and nos for this stay, oldest first. Empty when nobody has decided yet. A roommate's no is here even though `decided_by` stays empty. |
 | `roommate_approval_required` | yes | boolean | True when another active resident currently shares the host's room. |
 | `waiting_on_roommate` | yes | boolean | True while the stay is pending and a current roommate has not yet approved. False when she has no roommate, after every current roommate has approved, or once the stay is no longer pending. |
@@ -4219,7 +4219,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_note` | no | string or null | Off-system payment proof (transaction reference, who collected cash, screenshot mention, and similar). Set when payment is marked paid; null when unpaid. |
 | `bucket` | yes | `pending` or `upcoming` or `expected` or `not_expected` or `in_hall` or `should_have_left` or `departed` or `rejected` or `cancelled` |  |
 | `decision_note` | no | string or null |  |
-| `decided_by` | no | uuid or null | UUID of the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once the provost approves or rejects. |
+| `decided_by` | no | uuid or null | UUID of the warden or the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once a warden or the provost approves or rejects. |
 | `decisions` | yes | list of [GuestStayDecision](#schema-gueststaydecision) | Recorded yeses and nos for this stay, oldest first. Empty when nobody has decided yet. A roommate's no is here even though `decided_by` stays empty. |
 | `roommate_approval_required` | yes | boolean | True when another active resident currently shares the host's room. |
 | `waiting_on_roommate` | yes | boolean | True while the stay is pending and a current roommate has not yet approved. False when she has no roommate, after every current roommate has approved, or once the stay is no longer pending. |
@@ -4364,7 +4364,7 @@ Body: [GuestStay](#schema-gueststay).
 | `payment_note` | no | string or null | Off-system payment proof (transaction reference, who collected cash, screenshot mention, and similar). Set when payment is marked paid; null when unpaid. |
 | `bucket` | yes | `pending` or `upcoming` or `expected` or `not_expected` or `in_hall` or `should_have_left` or `departed` or `rejected` or `cancelled` |  |
 | `decision_note` | no | string or null |  |
-| `decided_by` | no | uuid or null | UUID of the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once the provost approves or rejects. |
+| `decided_by` | no | uuid or null | UUID of the warden or the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once a warden or the provost approves or rejects. |
 | `decisions` | yes | list of [GuestStayDecision](#schema-gueststaydecision) | Recorded yeses and nos for this stay, oldest first. Empty when nobody has decided yet. A roommate's no is here even though `decided_by` stays empty. |
 | `roommate_approval_required` | yes | boolean | True when another active resident currently shares the host's room. |
 | `waiting_on_roommate` | yes | boolean | True while the stay is pending and a current roommate has not yet approved. False when she has no roommate, after every current roommate has approved, or once the stay is no longer pending. |
@@ -7807,7 +7807,7 @@ One of: `ordinary`, `late_night`, `home_going`.
 | `presence` | yes | `inside` or `outside` |  |
 | `hall_name` | yes | string | The hall's name, from hall settings. |
 | `permissions_requested` | yes | integer | Late-night and home-going permissions she has sent. minimum 0. |
-| `permissions_rejected` | yes | integer | Permissions the provost rejected. minimum 0. |
+| `permissions_rejected` | yes | integer | Permissions a warden or the provost rejected. minimum 0. |
 | `ordinary_returns` | yes | integer | Ordinary outings she has returned from. minimum 0. |
 | `late_night_returns` | yes | integer | Late-night outings she has returned from. minimum 0. |
 | `home_going_returns` | yes | integer | Home-going outings she has returned from. minimum 0. |
@@ -7929,7 +7929,7 @@ phone uses these for Leave/Return defaults and the pre-submit preview.
 | `unused` | yes | boolean | True when an approved window or planned outing ended without use. False when the outing has both a gate exit and a gate return, the permission status is completed, or the guest stay status is departed. False on a decision line. |
 | `notice_kind` | yes | `guest_stay_decided` or `guest_stay_roommate_decided` or `guest_stay_roommate_recorded` or `None` | Set on a guest-stay decision line. Null on an outing, a permission, and the guest stay's own finished or unused row. |
 | `host_name` | yes | string or null | The host's display name on a decision line. Null otherwise. |
-| `actor_name` | yes | string or null | The roommate on `guest_stay_roommate_decided`, or the provost on `guest_stay_decided`. Null otherwise. |
+| `actor_name` | yes | string or null | The roommate on `guest_stay_roommate_decided`, or the warden or the provost who decided on `guest_stay_decided`. Null otherwise. |
 | `decision` | yes | `approved` or `rejected` or `None` | The stored decision on a decision line. Null otherwise. |
 | `guest_stay_id` | yes | string or null | The guest stay a decision line opens. Null on every other row, whose `id` is already that record. |
 
@@ -8101,7 +8101,7 @@ The `type` field selects the object:
 | `expected_return_at` | yes | date-time |  |
 | `decision_note` | no | string or null |  |
 | `decided_at` | no | date-time or null |  |
-| `decided_by` | no | string or null | Display name of the provost who decided. Not a user id. Empty while waiting. |
+| `decided_by` | no | string or null | Display name of the warden or the provost who decided. Not a user id. Empty while waiting. |
 | `created_at` | yes | date-time |  |
 
 ### <a id="schema-permissionreview"></a>PermissionReview
@@ -8119,7 +8119,7 @@ The `type` field selects the object:
 | `expected_return_at` | yes | date-time |  |
 | `decision_note` | no | string or null |  |
 | `decided_at` | no | date-time or null |  |
-| `decided_by` | no | string or null | Display name of the provost who decided. Not a user id. Empty while waiting. |
+| `decided_by` | no | string or null | Display name of the warden or the provost who decided. Not a user id. Empty while waiting. |
 | `created_at` | yes | date-time |  |
 | `resident_id` | yes | uuid |  |
 | `resident_name` | yes | string |  |
@@ -8219,7 +8219,7 @@ and that party has not yet approved.
 | `payment_note` | no | string or null | Off-system payment proof (transaction reference, who collected cash, screenshot mention, and similar). Set when payment is marked paid; null when unpaid. |
 | `bucket` | yes | `pending` or `upcoming` or `expected` or `not_expected` or `in_hall` or `should_have_left` or `departed` or `rejected` or `cancelled` |  |
 | `decision_note` | no | string or null |  |
-| `decided_by` | no | uuid or null | UUID of the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once the provost approves or rejects. |
+| `decided_by` | no | uuid or null | UUID of the warden or the provost who decided. Empty while waiting, and empty if the resident cancels before a decision. Set once a warden or the provost approves or rejects. |
 | `decisions` | yes | list of [GuestStayDecision](#schema-gueststaydecision) | Recorded yeses and nos for this stay, oldest first. Empty when nobody has decided yet. A roommate's no is here even though `decided_by` stays empty. |
 | `roommate_approval_required` | yes | boolean | True when another active resident currently shares the host's room. |
 | `waiting_on_roommate` | yes | boolean | True while the stay is pending and a current roommate has not yet approved. False when she has no roommate, after every current roommate has approved, or once the stay is no longer pending. |

@@ -1,4 +1,4 @@
-"""Warden and provost permission queue; provost-only decisions."""
+"""Warden and provost permission queue and decisions."""
 
 from __future__ import annotations
 

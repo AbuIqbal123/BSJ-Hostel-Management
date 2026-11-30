@@ -17,7 +17,7 @@ type ReviewSheetProps = {
   busy: boolean;
   /** Brief check on Approve after the hall accepts the decision. */
   succeeded?: boolean;
-  /** Provost only. When omitted, the sheet is read-only (warden may still mark payment via `extra`). */
+  /** Warden or provost. When omitted, the sheet is read-only (warden may still mark payment via `extra`). */
   onDecide?: (decision: "approved" | "rejected", note: string) => void;
   onClose: () => void;
   extra?: ReactNode;

@@ -2,8 +2,9 @@
 
 import { record, text, type Json } from "@/json";
 
-export const SEND_TO_WARDEN = "Send this guest to the warden to pay";
-export const NOT_EXPECTED = "That guest is not expected now";
+export const SEND_TO_WARDEN = "Send this guest to the warden to pay. The gate cannot mark payment.";
+export const NOT_EXPECTED =
+  "Check the stay is approved and today is inside the stay dates. If it is not approved or the dates do not cover today, send them to the Hall Office.";
 export const ALREADY_ARRIVED = "This guest has already arrived";
 export const NOT_IN_HALL = "That guest is not in the hall";
 

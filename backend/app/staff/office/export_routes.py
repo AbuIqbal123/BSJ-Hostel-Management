@@ -1,4 +1,4 @@
-"""Provost register CSV export."""
+"""Hall-office register CSV export."""
 
 from __future__ import annotations
 
