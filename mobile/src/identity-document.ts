@@ -1,4 +1,5 @@
 import { errorMessage, hallFetch } from "@/hall-http";
+import { transportMessage } from "@/network-state";
 
 export type IdentityKind = "aadhaar" | "student_id" | "passport";
 
@@ -42,7 +43,7 @@ export async function uploadOwnIdentityDocument(
       return null;
     }
     return await errorMessage(response);
-  } catch {
-    return "The hall could not be reached";
+  } catch (error) {
+    return transportMessage(error);
   }
 }

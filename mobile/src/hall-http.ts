@@ -5,6 +5,7 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 
+import { networkFailureMessage, UNREACHABLE_MESSAGE } from "@/network-state";
 import { trimStop } from "@/staff-gate";
 
 const LOCAL_HALL = "http://127.0.0.1:8000";
@@ -37,24 +38,34 @@ function devMachineHall(): string | null {
 
 let resolvedHall: string | null = null;
 
+// One fetch attempt. A transport failure is classified before it leaves:
+// offline when the phone has no connection, otherwise the hall unreachable.
+async function fetchHall(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new Error(await networkFailureMessage());
+  }
+}
+
 export async function hallFetch(path: string, init: RequestInit): Promise<Response> {
   const explicit = explicitHall();
   if (explicit) {
-    return fetch(`${explicit}${path}`, init);
+    return fetchHall(`${explicit}${path}`, init);
   }
   if (resolvedHall) {
-    return fetch(`${resolvedHall}${path}`, init);
+    return fetchHall(`${resolvedHall}${path}`, init);
   }
   try {
-    const response = await fetch(`${LOCAL_HALL}${path}`, init);
+    const response = await fetchHall(`${LOCAL_HALL}${path}`, init);
     resolvedHall = LOCAL_HALL;
     return response;
-  } catch {
+  } catch (error) {
     const fallback = devMachineHall();
     if (!fallback) {
-      throw new Error("The hall could not be reached.");
+      throw error;
     }
-    const response = await fetch(`${fallback}${path}`, init);
+    const response = await fetchHall(`${fallback}${path}`, init);
     resolvedHall = fallback;
     return response;
   }
@@ -75,10 +86,10 @@ export async function hallFailure(response: Response): Promise<HallFailure> {
     const message =
       typeof body.error?.message === "string" && body.error.message.length > 0
         ? body.error.message
-        : "The hall could not be reached";
+        : UNREACHABLE_MESSAGE;
     const code = typeof body.error?.code === "string" ? body.error.code : null;
     return { code, message: trimStop(message) };
   } catch {
-    return { code: null, message: "The hall could not be reached" };
+    return { code: null, message: UNREACHABLE_MESSAGE };
   }
 }

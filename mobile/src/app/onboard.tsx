@@ -44,6 +44,7 @@ import { prepareUpload } from "@/prepare-upload";
 import { isRecord } from "@/json";
 import { ignore } from "@/safe";
 import { errorMessage, hallFetch, useSession } from "@/session";
+import { transportMessage, UNREACHABLE_MESSAGE } from "@/network-state";
 import { useHallColors } from "@/theme/colors";
 import { text } from "@/theme/text";
 
@@ -62,7 +63,6 @@ type BlockOption = {
 };
 
 const EMPTY_ROOMS = "No rooms are open";
-const HALL_UNREACHABLE = "The hall could not be reached";
 
 function readOptions(value: unknown): BlockOption[] | null {
   if (!Array.isArray(value)) {
@@ -207,11 +207,11 @@ async function accessToken(
     }
     const body = (await response.json()) as { access_token?: unknown };
     if (typeof body.access_token !== "string" || body.access_token.length === 0) {
-      return { message: HALL_UNREACHABLE };
+      return { message: UNREACHABLE_MESSAGE };
     }
     return { token: body.access_token };
-  } catch {
-    return { message: HALL_UNREACHABLE };
+  } catch (error) {
+    return { message: transportMessage(error) };
   }
 }
 
@@ -326,7 +326,7 @@ export default function OnboardScreen() {
       const parsed = readOptions((await response.json()) as unknown);
       if (!parsed) {
         setBlocks([]);
-        setListNote(HALL_UNREACHABLE);
+        setListNote(UNREACHABLE_MESSAGE);
         return;
       }
       setBlocks(parsed);
@@ -338,9 +338,9 @@ export default function OnboardScreen() {
         const stillOpen = parsed.some((item) => item.rooms.some((room) => room.id === current));
         return stillOpen ? current : null;
       });
-    } catch {
+    } catch (error) {
       setBlocks([]);
-      setListNote(HALL_UNREACHABLE);
+      setListNote(transportMessage(error));
     }
   }, []);
 
