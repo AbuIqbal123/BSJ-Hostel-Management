@@ -1534,7 +1534,7 @@ Copy this block for each test and fill every field.
 | Actor | None (domain). |
 | Preconditions | The hall from `hall-created` exists. One host and one warden. One stay in the source status. |
 | Action | Move that row from each known status to each known status. |
-| Expected response | Waiting may become approved, rejected, or cancelled. Approved may become cancelled or departed. Any other pair refuses and leaves the status. |
+| Expected response | Waiting may become approved, rejected, cancelled, or departed (an arrived guest whose stay is still waiting can leave). Approved may become cancelled or departed. Any other pair refuses and leaves the status. |
 | Failure cases | A move that is not in the allowed table raises a refusal and writes nothing. |
 | Artifact | none |
 
