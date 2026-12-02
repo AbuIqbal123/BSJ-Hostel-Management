@@ -24,7 +24,11 @@ import {
 } from "@/biometrics";
 import { pageQuery } from "@/list-page";
 import { errorMessage, hallFailure, hallFetch, type HallFailure } from "@/hall-http";
-import type { IdentityFile } from "@/identity-document";
+import {
+  identityDocumentForm,
+  type IdentityFile,
+  type IdentityKind,
+} from "@/identity-document";
 import { transportMessage, UNREACHABLE_MESSAGE } from "@/network-state";
 import { onboardFormData } from "@/onboard-form";
 import { isRecord } from "@/json";
@@ -136,6 +140,12 @@ type SessionValue = {
   checkEnrolment: (enrolmentNumber: string) => Promise<string | null>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<string | null>;
   loadResidentHome: () => Promise<ResidentHomeResult>;
+  /** Upload her identity document after signup, through the stored session. */
+  uploadIdentityDocument: (
+    file: IdentityFile,
+    kind: IdentityKind,
+    note: string,
+  ) => Promise<string | null>;
   loadDestinations: () => Promise<DestinationResult>;
   planOuting: (body: PlanOutingBody) => Promise<string | null>;
   updateOuting: (outingId: string, body: PlanOutingBody) => Promise<string | null>;
@@ -613,20 +623,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const loadResidentHome = useCallback(async (): Promise<ResidentHomeResult> => {
     if (!sessionRef.current) {
-      return { error: "Sign in again" };
+      return { error: "Sign in again", code: null };
     }
     try {
       const expired = await authorized("/api/v1/me/expire-passed", { method: "POST" });
       if (!expired.ok) {
-        return { error: await errorMessage(expired) };
+        const failure = await hallFailure(expired);
+        return { error: failure.message, code: failure.code };
       }
       const homeResponse = await authorized("/api/v1/me/home", { method: "GET" });
       if (!homeResponse.ok) {
-        return { error: await errorMessage(homeResponse) };
+        const failure = await hallFailure(homeResponse);
+        return { error: failure.message, code: failure.code };
       }
       const home = readResidentHome(await homeResponse.json());
       if (!home) {
-        return { error: UNREACHABLE_MESSAGE };
+        return { error: UNREACHABLE_MESSAGE, code: null };
       }
       rememberOrdinaryHours(home.ordinaryHours);
       let approvedPermissions: HallPermission[] | null = null;
@@ -661,9 +673,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       return { error: null, home: { ...home, approvedPermissions } };
     } catch (error) {
-      return { error: transportMessage(error) };
+      return { error: transportMessage(error), code: null };
     }
   }, [authorized]);
+
+  /** Upload her identity document after signup, through the stored session. */
+  const uploadIdentityDocument = useCallback(
+    async (file: IdentityFile, kind: IdentityKind, note: string): Promise<string | null> => {
+      try {
+        const response = await authorized("/api/v1/me/identity-document", {
+          method: "POST",
+          body: identityDocumentForm(file, kind, note),
+        });
+        if (response.ok) {
+          return null;
+        }
+        return await errorMessage(response);
+      } catch (error) {
+        return transportMessage(error);
+      }
+    },
+    [authorized],
+  );
 
   const loadHistory = useCallback(
     async (filters?: {
@@ -1227,6 +1258,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       checkEnrolment,
       changePassword,
       loadResidentHome,
+      uploadIdentityDocument,
       loadDestinations,
       planOuting,
       updateOuting,
@@ -1266,6 +1298,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       checkEnrolment,
       changePassword,
       loadResidentHome,
+      uploadIdentityDocument,
       loadDestinations,
       planOuting,
       updateOuting,

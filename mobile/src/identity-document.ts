@@ -3,6 +3,13 @@ import { transportMessage } from "@/network-state";
 
 export type IdentityKind = "aadhaar" | "student_id" | "passport";
 
+/** The hall's error code when a resident has no identity document stored. */
+export const IDENTITY_DOCUMENT_REQUIRED_CODE = "identity_document_required";
+
+export function isIdentityDocumentRequired(code: string | null): boolean {
+  return code === IDENTITY_DOCUMENT_REQUIRED_CODE;
+}
+
 export const IDENTITY_KINDS: { id: IdentityKind; label: string }[] = [
   { id: "aadhaar", label: "Aadhaar" },
   { id: "student_id", label: "Student ID" },
@@ -19,12 +26,8 @@ export type IdentityFile = {
   type: string;
 };
 
-/** The document part of a multipart request: the file, its kind, and the note. */
-export function identityDocumentForm(
-  file: IdentityFile,
-  kind: IdentityKind,
-  note: string,
-): FormData {
+/** The multipart body for resident identity document requests. */
+export function identityDocumentForm(file: IdentityFile, kind: IdentityKind, note: string): FormData {
   const form = new FormData();
   form.append("document", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
   form.append("kind", kind);
@@ -42,12 +45,11 @@ export async function uploadOwnIdentityDocument(
   kind: IdentityKind,
   note: string,
 ): Promise<string | null> {
-  const form = identityDocumentForm(file, kind, note);
   try {
     const response = await hallFetch("/api/v1/me/identity-document", {
       method: "POST",
       headers: { Authorization: `Bearer ${accessToken}` },
-      body: form,
+      body: identityDocumentForm(file, kind, note),
     });
     if (response.ok) {
       return null;

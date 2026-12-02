@@ -74,9 +74,10 @@ export type ResidentHome = {
   approvedPermissions: HallPermission[] | null;
 };
 
+/** `code` is the hall's error code when one was returned, so a screen can tell a resident with no identity document stored apart from a failed call. */
 export type ResidentHomeResult =
-  | { error: string; home?: undefined }
-  | { error: null; home: ResidentHome };
+  | { error: string; code: string | null; home?: undefined }
+  | { error: null; code?: undefined; home: ResidentHome };
 
 export type HallPass = {
   fullName: string;

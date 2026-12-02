@@ -12,6 +12,7 @@ import { TextField } from "@/components/text-field";
 import { useButtonFeedback } from "@/button-feedback";
 import { formatWhenParts, hallNow, utcInstant } from "@/format-when";
 import { onHallRefresh } from "@/hall-refresh";
+import { isIdentityDocumentRequired } from "@/identity-document";
 import { setBadge } from "@/push";
 import { syncResidentReminders } from "@/return-reminders";
 import { welcomeName } from "@/person-name";
@@ -129,6 +130,7 @@ export default function HomeScreen() {
   const [where, setWhere] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [homeError, setHomeError] = useState<string | null>(null);
+  const [homeErrorCode, setHomeErrorCode] = useState<string | null>(null);
   const confirm = useButtonFeedback();
   const pending = useRef(false);
   const alive = useRef(true);
@@ -153,10 +155,12 @@ export default function HomeScreen() {
       }
       if (result.error !== null) {
         setHomeError(result.error);
+        setHomeErrorCode(result.code);
         setLoaded(true);
         return;
       }
       setHomeError(null);
+      setHomeErrorCode(null);
       setFullName(result.home.fullName);
       setRoomLabel(result.home.roomLabel);
       setOut(result.home.out);
@@ -413,7 +417,22 @@ export default function HomeScreen() {
               </Text>
             ) : null}
           </View>
-          {homeError ? <ListError message={homeError} onRetry={() => { refresh(); }} /> : null}
+          {homeError ? (
+            isIdentityDocumentRequired(homeErrorCode) ? (
+              <View style={styles.identity}>
+                <Text accessibilityLiveRegion="polite" style={[text.body, { color: colors.inkSoft }]}>
+                  Upload your student ID to use the hall.
+                </Text>
+                <HallButton
+                  kind="secondary"
+                  label="Upload student ID"
+                  onPress={() => router.push("/identity-document")}
+                />
+              </View>
+            ) : (
+              <ListError message={homeError} onRetry={() => { refresh(); }} />
+            )
+          ) : null}
           {loaded && out ? (
             <Text style={[text.body, { color: colors.ink }]}>You are out</Text>
           ) : null}
