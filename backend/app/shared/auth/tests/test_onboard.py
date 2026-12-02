@@ -601,3 +601,25 @@ def test_onboard_with_full_room_stores_no_document(
         )
         assert _user_count(database_path) == 2
         assert _stored_document(database_path) == before
+
+
+def test_onboard_refuses_non_student_id_kind(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Signup accepts only student_id; another kind is refused and creates nothing."""
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        issue_rooms(database_path)
+        refused = _post_onboard(client, kind="aadhaar")
+        assert_error(
+            refused,
+            422,
+            "validation_error",
+            "Signup accepts a student ID only.",
+            "kind",
+        )
+        assert _user_count(database_path) == 0
+        assert _stored_document(database_path) == []

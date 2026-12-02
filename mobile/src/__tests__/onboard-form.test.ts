@@ -5,7 +5,7 @@ import { onboardFormData } from "@/onboard-form";
 const BODY = {
   full_name: "Fatima Noor",
   enrolment_number: "24-GLLB-220",
-password: "Str0ng!x",
+  password: "Str0ng!x",
   phone: "+919811112222",
   block_id: "block-b",
   room_id: "room-b-204",

@@ -419,6 +419,13 @@ async def onboard_resident(
     login_limiter.check(client_key(request.client.host if request.client else None))
     _refuse_when_onboard_closed()
     upload, fields = await read_identity_upload_with_fields(request)
+    if upload.kind != "student_id":
+        raise ApiError(
+            422,
+            "validation_error",
+            "Signup accepts a student ID only.",
+            field="kind",
+        )
     body = _onboard_body(fields)
     full_name = body.full_name.strip()
     enrolment = body.enrolment_number.strip()
