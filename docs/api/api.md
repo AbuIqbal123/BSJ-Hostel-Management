@@ -166,8 +166,7 @@ Residents may self-onboard at `POST /api/v1/auth/onboard` (public on dev). On
 that form the resident phone and the guardian phone are Indian mobiles: `+91`
 followed by exactly 10 digits. The form selects the block and room and
 creates an active resident who can sign in immediately. A warden or the
-provost may still create residents. A warden or the provost creates staff;
-only the provost may create a provost.
+provost may still create residents. Only the provost creates staff.
 A resident username is the enrolment number.
 
 A resident with no identity-document blob receives 403 `identity_document_required`
@@ -5658,7 +5657,7 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 ## <a id="tag-hall-office"></a>Hall office
 
-Warden or provost for residents, staff, rooms, destinations, export, SMS log, audit, and a resident's identity document. Hall settings and notification templates stay with the provost. Gate staff cannot read the identity document.
+Warden or provost for residents, staff listing and gate/warden edits, rooms, destinations, export, SMS log, audit, and a resident's identity document. Creating staff accounts, hall settings, and notification templates stay with the provost. Gate staff cannot read the identity document.
 
 | Method | Path | Purpose | Who |
 |---|---|---|---|
@@ -5673,7 +5672,7 @@ Warden or provost for residents, staff, rooms, destinations, export, SMS log, au
 | GET | `/api/v1/admin/residents/{resident_id}/identity-document` | [Resident identity document metadata](#get-api-v1-admin-residents-resident_id-identity-document) | warden or provost |
 | GET | `/api/v1/admin/residents/{resident_id}/identity-document/file` | [Download a resident identity document](#get-api-v1-admin-residents-resident_id-identity-document-file) | warden or provost |
 | GET | `/api/v1/admin/staff` | [List staff accounts](#get-api-v1-admin-staff) | warden or provost |
-| POST | `/api/v1/admin/staff` | [Create a staff account](#post-api-v1-admin-staff) | warden or provost |
+| POST | `/api/v1/admin/staff` | [Create a staff account](#post-api-v1-admin-staff) | provost |
 | PATCH | `/api/v1/admin/staff/{user_id}` | [Update a staff account](#patch-api-v1-admin-staff-user_id) | warden or provost |
 | POST | `/api/v1/admin/users/{user_id}/password` | [Reset a password](#post-api-v1-admin-users-user_id-password) | provost |
 | GET | `/api/v1/admin/blocks` | [List blocks](#get-api-v1-admin-blocks) | warden or provost |
@@ -6347,12 +6346,11 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 `admin_create_staff`
 
-**Who.** warden or provost. Bearer access token.
+**Who.** provost. Bearer access token.
 
-Caller: warden or provost. Role is gate, warden, or provost. A warden cannot
-create a provost. Only the provost can suspend or reinstate accounts. The
-sample body leaves the temporary password out of this repository. The field
-is required.
+Caller: provost. Role is gate, warden, or provost. Only the provost can
+suspend or reinstate accounts. The sample body leaves the temporary
+password out of this repository. The field is required.
 
 **Request.** Required.
 

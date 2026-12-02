@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from app.shared import clock
 from app.shared.audit import record_audit
-from app.shared.auth.roles import REGISTER, SETTINGS, require_roles
+from app.shared.auth.roles import PROVOST, REGISTER, SETTINGS, require_roles
 from app.shared.auth.routes import Account, ConnectionDep
 from app.shared.errors import ApiError
 from app.staff.office.records import (
@@ -37,9 +37,11 @@ router = APIRouter(prefix="/api/v1/admin", tags=["Hall office"])
 
 office_account = require_roles(REGISTER)
 settings_account = require_roles(SETTINGS)
+provost_account = require_roles(PROVOST)
 
 OfficeDep = Annotated[Account, Depends(office_account)]
 SettingsDep = Annotated[Account, Depends(settings_account)]
+ProvostDep = Annotated[Account, Depends(provost_account)]
 
 
 def _require_hours_order(merged: HallSettings) -> None:

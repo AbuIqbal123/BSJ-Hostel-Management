@@ -9,13 +9,14 @@ import { OfficeFrame, replyError } from "@/components/office-frame";
 import { PagedList } from "@/components/paged-list";
 import { SearchField } from "@/components/search-field";
 import { pageQuery } from "@/list-page";
-import { readPage, readStaffAccount, type OfficeStaff } from "@/office";
+import { canCreateStaff, readPage, readStaffAccount, type OfficeStaff } from "@/office";
 import { roleLabel, useSession } from "@/session";
 import { useDebouncedValue } from "@/use-debounced-value";
 import { useFilteredPagedList } from "@/use-filtered-paged-list";
 
 export default function OfficeStaffList() {
-  const { staffRequest } = useSession();
+  const { user, staffRequest } = useSession();
+  const canCreate = canCreateStaff(user?.role ?? "");
   const [query, setQuery] = useState("");
   const q = useDebouncedValue(query);
   const filters = useMemo(() => ({ q }), [q]);
@@ -52,8 +53,16 @@ export default function OfficeStaffList() {
         filling={list.filling}
         onRetry={list.retry}
         onRetryPage={() => list.loadNext(true)}
-        header={<HallButton label="Add staff" onPress={() => router.push("/staff/office/member")} />}
-        empty={<EmptyState message="No staff yet" actionLabel="Add staff" onAction={() => router.push("/staff/office/member")} />}
+        header={
+          canCreate ? <HallButton label="Add staff" onPress={() => router.push("/staff/office/member")} /> : null
+        }
+        empty={
+          canCreate ? (
+            <EmptyState message="No staff yet" actionLabel="Add staff" onAction={() => router.push("/staff/office/member")} />
+          ) : (
+            <EmptyState message="No staff yet" />
+          )
+        }
       >
         <View>
           {rows.map((member, index, all) => (

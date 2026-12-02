@@ -164,17 +164,30 @@ def test_admin_staff(database_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
             "forbidden",
         )
 
-        warden_created = client.post(
+        assert_error(
+            client.post(
+                "/api/v1/admin/staff",
+                headers=warden_headers,
+                json={**expected["create"], "temporary_password": role_credential("gate-temp")},
+            ),
+            403,
+            "forbidden",
+        )
+
+        provost = sign_in(client, "provost.halima", role_credential("provost"))
+        headers = {"Authorization": f"Bearer {provost['access_token']}"}
+
+        first_gate = client.post(
             "/api/v1/admin/staff",
-            headers=warden_headers,
+            headers=headers,
             json={**expected["create"], "temporary_password": role_credential("gate-temp")},
         )
-        assert warden_created.status_code == 201
-        assert warden_created.json()["role"] == "gate"
-        gate_from_warden = warden_created.json()["id"]
+        assert first_gate.status_code == 201
+        assert first_gate.json()["role"] == "gate"
+        gate_id = first_gate.json()["id"]
         assert_error(
             client.patch(
-                f"/api/v1/admin/staff/{gate_from_warden}",
+                f"/api/v1/admin/staff/{gate_id}",
                 headers=warden_headers,
                 json={"status": "suspended"},
             ),
@@ -183,16 +196,13 @@ def test_admin_staff(database_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         )
         assert_error(
             client.patch(
-                f"/api/v1/admin/staff/{gate_from_warden}",
+                f"/api/v1/admin/staff/{gate_id}",
                 headers=warden_headers,
                 json={"status": "active"},
             ),
             403,
             "forbidden",
         )
-
-        provost = sign_in(client, "provost.halima", role_credential("provost"))
-        headers = {"Authorization": f"Bearer {provost['access_token']}"}
 
         listed = client.get("/api/v1/admin/staff", headers=headers)
         assert listed.status_code == 200
