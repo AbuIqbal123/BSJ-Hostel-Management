@@ -12,7 +12,7 @@ import { TextField } from "@/components/text-field";
 import { useButtonFeedback } from "@/button-feedback";
 import { formatWhenParts, hallNow, utcInstant } from "@/format-when";
 import { onHallRefresh } from "@/hall-refresh";
-import { isIdentityDocumentRequired } from "@/identity-document";
+import { IDENTITY_DOCUMENT_REQUIRED_MESSAGE, isIdentityDocumentRequired } from "@/identity-document";
 import { setBadge } from "@/push";
 import { syncResidentReminders } from "@/return-reminders";
 import { welcomeName } from "@/person-name";
@@ -421,7 +421,7 @@ export default function HomeScreen() {
             isIdentityDocumentRequired(homeErrorCode) ? (
               <View style={styles.identity}>
                 <Text accessibilityLiveRegion="polite" style={[text.body, { color: colors.inkSoft }]}>
-                  Upload your student ID to use the hall.
+                  {IDENTITY_DOCUMENT_REQUIRED_MESSAGE}
                 </Text>
                 <HallButton
                   kind="secondary"

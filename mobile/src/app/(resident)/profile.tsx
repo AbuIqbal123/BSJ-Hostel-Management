@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { goBackOr } from "@/back";
 import { BackButton } from "@/components/back-button";
 import { HallButton } from "@/components/hall-button";
-import { isIdentityDocumentRequired } from "@/identity-document";
+import { IDENTITY_DOCUMENT_REQUIRED_MESSAGE, isIdentityDocumentRequired } from "@/identity-document";
 import { type ResidentHome, useSession } from "@/session";
 import { useHallColors } from "@/theme/colors";
 import { text } from "@/theme/text";
@@ -93,7 +93,7 @@ export default function ProfileScreen() {
       {failed ? (
         needsIdentity ? (
           <Text accessibilityLiveRegion="polite" style={[text.body, { color: colors.inkSoft }]}>
-            Upload your student ID to use the hall.
+            {IDENTITY_DOCUMENT_REQUIRED_MESSAGE}
           </Text>
         ) : (
           <Text accessibilityLiveRegion="polite" style={[text.body, { color: colors.inkSoft }]}>
