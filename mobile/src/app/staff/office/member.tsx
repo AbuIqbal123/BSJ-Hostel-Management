@@ -12,6 +12,7 @@ import { useKeyedButtonFeedback } from "@/button-feedback";
 import { pageQuery } from "@/list-page";
 import {
   RESET_CONFIRM,
+  canCreateStaff,
   canCreateStaffRole,
   canEditStaff,
   canShowOfficePasswordReset,
@@ -63,7 +64,7 @@ export default function OfficeMember() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const cue = useKeyedButtonFeedback<"save" | "reset">();
   const showSuspend = canSuspendAccounts(actorRole);
-  const allowEdit = account === null || canEditStaff(actorRole, account.role);
+  const allowEdit = account === null ? canCreateStaff(actorRole) : canEditStaff(actorRole, account.role);
   const showReset =
     account !== null &&
     user !== null &&

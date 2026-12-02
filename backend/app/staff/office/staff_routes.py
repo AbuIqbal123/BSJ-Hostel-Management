@@ -24,7 +24,7 @@ from app.staff.office.records import (
     list_staff_accounts,
     load_staff_account,
 )
-from app.staff.office.routes import OfficeDep
+from app.staff.office.routes import OfficeDep, SettingsDep
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Hall office"])
 
@@ -44,7 +44,7 @@ def admin_list_staff(
 @router.post("/staff", response_model=StaffAccount, status_code=201)
 def admin_create_staff(
     body: StaffCreate,
-    account: OfficeDep,
+    account: SettingsDep,
     connection: ConnectionDep,
 ) -> StaffAccount:
     full_name = body.full_name.strip()
@@ -52,8 +52,6 @@ def admin_create_staff(
     job_title = body.job_title.strip()
     if not full_name or not username or not job_title:
         raise ApiError(422, "validation_error", "Required fields are missing.")
-    if not can_act_on_target(account.role, body.role):
-        raise ApiError(403, "forbidden", "This account cannot do that.")
 
     user_id = str(uuid.uuid4())
     now_text = clock.format_instant(clock.utc_now())

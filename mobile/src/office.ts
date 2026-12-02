@@ -63,11 +63,15 @@ export function canSuspendAccounts(role: string): boolean {
   return role === "provost";
 }
 
+export function canCreateStaff(actorRole: string): boolean {
+  return actorRole === "provost";
+}
+
 export function canCreateStaffRole(actorRole: string, targetRole: string): boolean {
-  if (actorRole === "provost") {
-    return targetRole === "gate" || targetRole === "warden" || targetRole === "provost";
-  }
-  return targetRole === "gate" || targetRole === "warden";
+  return (
+    canCreateStaff(actorRole) &&
+    (targetRole === "gate" || targetRole === "warden" || targetRole === "provost")
+  );
 }
 
 export function canResetPassword(actorRole: string, targetRole: string): boolean {
