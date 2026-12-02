@@ -1,6 +1,3 @@
-import { errorMessage, hallFetch } from "@/hall-http";
-import { transportMessage } from "@/network-state";
-
 export type IdentityKind = "aadhaar" | "student_id" | "passport";
 
 /** The hall's error code when a resident has no identity document stored. */
@@ -39,26 +36,4 @@ export function identityDocumentForm(file: IdentityFile, kind: IdentityKind, not
     form.append("note", trimmed);
   }
   return form;
-}
-
-/** Upload before the session is stored, so Home does not open without the file. */
-export async function uploadOwnIdentityDocument(
-  accessToken: string,
-  file: IdentityFile,
-  kind: IdentityKind,
-  note: string,
-): Promise<string | null> {
-  try {
-    const response = await hallFetch("/api/v1/me/identity-document", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${accessToken}` },
-      body: identityDocumentForm(file, kind, note),
-    });
-    if (response.ok) {
-      return null;
-    }
-    return await errorMessage(response);
-  } catch (error) {
-    return transportMessage(error);
-  }
 }
