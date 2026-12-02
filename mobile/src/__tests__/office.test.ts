@@ -32,7 +32,6 @@ import {
   passwordBody,
   readAudit,
   readBlocks,
-  readCreatedResident,
   readHours,
   readNotices,
   readPage,
@@ -44,7 +43,6 @@ import {
   registerCsv,
   registerExportFileName,
   residentCatalog,
-  residentCreate,
   residentPatch,
   runsOffice,
   seasonLabel,
@@ -97,7 +95,6 @@ function draft(over: Partial<ResidentDraft> = {}): ResidentDraft {
     guardianName: RESIDENT.guardianName,
     guardianPhone: RESIDENT.guardianPhone,
     status: RESIDENT.status,
-    temporaryPassword: "Correct-Horse-1",
     ...over,
   };
 }
@@ -216,10 +213,6 @@ describe("hall office display", () => {
   });
 
   it("builds resident and staff writes without keeping a password on the account", () => {
-    const created = residentCreate(draft());
-    expect(created).toMatchObject({ temporary_password: "Correct-Horse-1", phone: "+919811112222" });
-    expect(created).not.toHaveProperty("password");
-    expect(residentCreate(draft({ phone: "9811112222" }))).toBe("Enter her phone with the country code");
     expect(residentPatch(RESIDENT, draft({ course: "", status: "suspended" }))).toEqual({
       status: "suspended",
     });
@@ -242,12 +235,6 @@ describe("hall office display", () => {
     });
     expect(account).toEqual(RESIDENT);
     expect(readResident({ ...accountBody(), qr_payload: "bsj:v1:secret" })).toBeNull();
-    const pass = readCreatedResident({
-      account: accountBody(),
-      hall_pass: { qr_payload: "bsj:v1:once", full_name: "Amina Khan", room_label: "B-204" },
-    });
-    expect(pass?.pass.qrPayload).toBe("bsj:v1:once");
-    expect(pass?.account).not.toHaveProperty("qrPayload");
     const member = staffCreate({
       fullName: "Imran Qureshi",
       username: "imran.qureshi",

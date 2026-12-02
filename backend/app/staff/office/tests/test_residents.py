@@ -38,6 +38,53 @@ def assert_error(response, status: int, code: str) -> None:
     assert body["error"]["code"] == code
 
 
+def _seed_resident(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    enrolment_number: str,
+    full_name: str,
+    password: str,
+    course: str,
+    room_id: str,
+    phone: str | None,
+    guardian_name: str,
+    guardian_phone: str,
+    qr_token: str,
+) -> None:
+    """Insert one resident the way self-signup would leave her, without a document."""
+    from app.shared.auth.security import hash_password
+
+    connection.execute(
+        """
+        INSERT INTO users (
+          id, role, username, full_name, password_hash, status, created_at, updated_at
+        ) VALUES (?, 'resident', ?, ?, ?, 'active', ?, ?)
+        """,
+        (user_id, enrolment_number, full_name, hash_password(password), CREATED, CREATED),
+    )
+    connection.execute(
+        """
+        INSERT INTO residents (
+          user_id, enrolment_number, course, room_id, phone, guardian_name,
+          guardian_phone, qr_token, presence, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'inside', ?, ?)
+        """,
+        (
+            user_id,
+            enrolment_number,
+            course,
+            room_id,
+            phone,
+            guardian_name,
+            guardian_phone,
+            qr_token,
+            CREATED,
+            CREATED,
+        ),
+    )
+
+
 def issue_people(path: Path) -> None:
     from app.shared.auth.security import hash_password
 
@@ -55,7 +102,6 @@ def issue_people(path: Path) -> None:
         people = (
             (PROVOST_ID, "provost", "provost.halima", "Halima Begum", role_credential("provost"), "Provost"),
             (WARDEN_ID, "warden", "warden.sara", "Sara Malik", role_credential("warden"), "Warden"),
-            (AISHA_ID, "resident", "24-GLLB-118", "Aisha Khan", role_credential("resident"), None),
         )
         for user_id, role, username, full_name, password, job in people:
             connection.execute(
@@ -71,17 +117,18 @@ def issue_people(path: Path) -> None:
                     "INSERT INTO staff (user_id, job_title) VALUES (?, ?)",
                     (user_id, job),
                 )
-        connection.execute(
-            """
-            INSERT INTO residents (
-              user_id, enrolment_number, course, room_id, guardian_name, guardian_phone,
-              qr_token, presence, created_at, updated_at
-            ) VALUES (
-              ?, '24-GLLB-118', 'B.A. LL.B. (Hons.)', ?, 'Rashid Khan',
-              '+919876543210', ?, 'inside', ?, ?
-            )
-            """,
-            (AISHA_ID, ROOM_B204, AISHA_QR, CREATED, CREATED),
+        _seed_resident(
+            connection,
+            user_id=AISHA_ID,
+            enrolment_number="24-GLLB-118",
+            full_name="Aisha Khan",
+            password=role_credential("resident"),
+            course="B.A. LL.B. (Hons.)",
+            room_id=ROOM_B204,
+            phone=None,
+            guardian_name="Rashid Khan",
+            guardian_phone="+919876543210",
+            qr_token=AISHA_QR,
         )
         connection.commit()
     finally:
@@ -150,41 +197,36 @@ def test_admin_residents(database_path: Path, monkeypatch: pytest.MonkeyPatch) -
         assert "hall_pass" not in listed.json()["items"][0]
         assert "qr" not in json.dumps(listed.json()).lower()
 
-        created = client.post(
-            "/api/v1/admin/residents",
-            headers=headers,
-            json={
-                **expected["create"],
-                "room_id": ROOM_B205,
-                "temporary_password": role_credential("resident-temp"),
-            },
-        )
-        assert created.status_code == 201
-        body = created.json()
-        assert set(body) == {"account", "hall_pass"}
-        maryam_id = body["account"]["id"]
-        assert body["account"]["enrolment_number"] == "26-BA-001"
-        assert body["account"]["room_label"] == "B-205"
-        assert body["account"]["status"] == "active"
-        assert body["account"]["presence"] == "inside"
-        assert body["account"]["phone"] == expected["create"]["phone"]
-        assert body["hall_pass"]["qr_payload"].startswith("bsj:v1:")
-        assert body["hall_pass"]["full_name"] == "Maryam Siddiqui"
-        assert body["hall_pass"]["room_label"] == "B-205"
-        first_qr = body["hall_pass"]["qr_payload"]
-
-        dup = client.post(
-            "/api/v1/admin/residents",
-            headers=headers,
-            json={
-                **expected["create"],
-                "enrolment_number": "26-ba-001",
-                "room_id": ROOM_B204,
-                "temporary_password": role_credential("resident-temp"),
-            },
-        )
-        assert_error(dup, 409, "duplicate_username")
-        assert dup.json()["error"]["message"] == expected["duplicate_message"]
+        # Maryam is seeded directly; she signed herself up outside this test,
+        # because the office no longer creates residents.
+        maryam_id = "c33de000-0000-4000-8000-000000000003"
+        first_qr = "bsj:v1:test-maryam-hall-pass"
+        connection = sqlite3.connect(database_path)
+        try:
+            connection.execute("PRAGMA foreign_keys=ON;")
+            _seed_resident(
+                connection,
+                user_id=maryam_id,
+                enrolment_number="26-BA-001",
+                full_name=expected["create"]["full_name"],
+                password=role_credential("resident-temp"),
+                course=expected["create"]["course"],
+                room_id=ROOM_B205,
+                phone=expected["create"]["phone"],
+                guardian_name=expected["create"]["guardian_name"],
+                guardian_phone=expected["create"]["guardian_phone"],
+                qr_token=first_qr,
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        account = client.get(f"/api/v1/admin/residents/{maryam_id}", headers=headers)
+        assert account.status_code == 200
+        assert account.json()["enrolment_number"] == "26-BA-001"
+        assert account.json()["room_label"] == "B-205"
+        assert account.json()["status"] == "active"
+        assert account.json()["presence"] == "inside"
+        assert account.json()["phone"] == expected["create"]["phone"]
 
         searched = client.get(
             f"/api/v1/admin/residents?q={expected['search_q']}",
@@ -309,8 +351,9 @@ def test_admin_residents(database_path: Path, monkeypatch: pytest.MonkeyPatch) -
         assert stored[2] == "B.A."
         assert username == ("26-BA-001", "active")
         assert old_alive == 0
-        assert actions[0] == "resident.created"
-        assert "resident.updated" in actions
+        # Maryam signed herself up, so no 'resident.created' audit row exists;
+        # her first recorded office action is the room and phone update.
+        assert actions[0] == "resident.updated"
         assert "resident.suspended" in actions
         assert "resident.reinstated" in actions
         assert actions[-1] == "hall_pass.reissued"
@@ -338,20 +381,6 @@ def test_null_resident_fields_and_retired_room(
 
         provost = sign_in(client, "provost.halima", role_credential("provost"))
         headers = {"Authorization": f"Bearer {provost['access_token']}"}
-
-        missing_phone = {
-            key: value for key, value in expected["create"].items() if key != "phone"
-        }
-        refused_phone = client.post(
-            "/api/v1/admin/residents",
-            headers=headers,
-            json={
-                **missing_phone,
-                "room_id": ROOM_B204,
-                "temporary_password": role_credential("resident-temp"),
-            },
-        )
-        assert_error(refused_phone, 422, "validation_error")
 
         refused_name = client.patch(
             f"/api/v1/admin/residents/{AISHA_ID}",
@@ -397,18 +426,6 @@ def test_null_resident_fields_and_retired_room(
         assert cleared_phone.status_code == 200
         assert cleared_phone.json()["phone"] is None
         assert cleared_phone.json()["full_name"] == "Aisha Khan"
-
-        created = client.post(
-            "/api/v1/admin/residents",
-            headers=headers,
-            json={
-                **expected["create"],
-                "room_id": ROOM_B205,
-                "temporary_password": role_credential("resident-temp"),
-            },
-        )
-        assert_error(created, 409, "room_inactive")
-        assert created.json()["error"]["message"] == "That room is not in use."
 
         moved = client.patch(
             f"/api/v1/admin/residents/{AISHA_ID}",
@@ -623,3 +640,32 @@ def test_old_hall_pass_is_refused_after_reissue(
         )
         assert current.status_code == 409
         assert current.json()["error"]["code"] == "no_outing_planned"
+
+
+def test_office_cannot_create_a_resident(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The office no longer creates student accounts; self-signup is the only way in."""
+    expected = json.loads(ARTIFACT.read_text(encoding="utf-8"))
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        issue_people(database_path)
+        provost = sign_in(client, "provost.halima", role_credential("provost"))
+        headers = {"Authorization": f"Bearer {provost['access_token']}"}
+        refused = client.post(
+            "/api/v1/admin/residents",
+            headers=headers,
+            json={
+                **expected["create"],
+                "room_id": ROOM_B205,
+                "temporary_password": role_credential("resident-temp"),
+            },
+        )
+        assert_error(refused, 405, "method_not_allowed")
+        listed = client.get("/api/v1/admin/residents", headers=headers)
+        assert listed.status_code == 200
+        assert listed.json()["total"] == 1
+        assert listed.json()["items"][0]["id"] == AISHA_ID

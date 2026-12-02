@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import uuid
 from typing import Annotated, Literal, Self
 
 from fastapi import APIRouter, BackgroundTasks, Query
@@ -15,7 +14,7 @@ from app.residents.guests.decisions import refresh_pending_guest_approvals_for_r
 from app.shared.page import PageDep
 from app.shared import clock, push
 from app.shared.audit import record_audit
-from app.shared.auth.accounts import end_access, insert_user
+from app.shared.auth.accounts import end_access
 from app.shared.auth.roles import can_suspend
 from app.shared.auth.routes import ConnectionDep
 from app.shared.db import INTEGRITY_ERRORS
@@ -25,8 +24,6 @@ from app.staff.office.records import (
     HallPass,
     ResidentAccount,
     ResidentAccountPage,
-    ResidentCreate,
-    ResidentCreated,
     ResidentUpdate,
     list_resident_accounts,
     load_resident_account,
@@ -39,7 +36,6 @@ from app.staff.office.routes import OfficeDep
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Hall office"])
 
-_DUPLICATE = "Enrolment number already in use."
 _ROOM_FULL = "This room already has as many residents as it has beds."
 _ROOM_INACTIVE = "That room is not in use."
 _NOT_CLEARABLE = {
@@ -122,85 +118,6 @@ def admin_list_residents(
     return list_resident_accounts(connection, q=q, limit=limit, offset=offset)
 
 
-@router.post("/residents", response_model=ResidentCreated, status_code=201)
-def admin_create_resident(
-    body: ResidentCreate,
-    account: OfficeDep,
-    connection: ConnectionDep,
-) -> ResidentCreated:
-    full_name = body.full_name.strip()
-    enrolment = body.enrolment_number.strip()
-    guardian_name = body.guardian_name.strip()
-    course = None if body.course is None else body.course.strip() or None
-    if not full_name or not enrolment or not guardian_name:
-        raise ApiError(422, "validation_error", "Required fields are missing.")
-    if not room_exists(connection, body.room_id):
-        raise ApiError(404, "not_found", "That record was not found.")
-    if not room_is_active(connection, body.room_id):
-        raise ApiError(409, "room_inactive", _ROOM_INACTIVE)
-    if not room_has_capacity(connection, body.room_id):
-        raise ApiError(422, "validation_error", _ROOM_FULL)
-
-    user_id = str(uuid.uuid4())
-    qr_payload = new_hall_pass_token()
-    now_text = clock.format_instant(clock.utc_now())
-    try:
-        insert_user(
-            connection,
-            user_id=user_id,
-            role="resident",
-            username=enrolment,
-            full_name=full_name,
-            password=body.temporary_password,
-            when=now_text,
-        )
-        connection.execute(
-            """
-            INSERT INTO residents (
-              user_id, enrolment_number, course, room_id, phone, guardian_name, guardian_phone,
-              qr_token, presence, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'inside', ?, ?)
-            """,
-            (
-                user_id,
-                enrolment,
-                course,
-                body.room_id,
-                body.phone,
-                guardian_name,
-                body.guardian_phone,
-                qr_payload,
-                now_text,
-                now_text,
-            ),
-        )
-    except INTEGRITY_ERRORS as exc:
-        message = str(exc).lower()
-        if "unique" in message:
-            raise ApiError(409, "duplicate_username", _DUPLICATE) from exc
-        if "beds" in message:
-            raise ApiError(422, "validation_error", _ROOM_FULL) from exc
-        raise
-
-    record_audit(
-        connection,
-        now_text,
-        account.id,
-        "resident.created",
-        "resident",
-        user_id,
-        f"{account.full_name} created resident {full_name}.",
-    )
-    created = load_resident_account(connection, user_id)
-    assert created is not None
-    return ResidentCreated(
-        account=created,
-        hall_pass=HallPass(
-            qr_payload=qr_payload,
-            full_name=created.full_name,
-            room_label=created.room_label,
-        ),
-    )
 
 
 @router.post(

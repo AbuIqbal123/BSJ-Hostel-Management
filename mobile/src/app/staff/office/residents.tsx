@@ -3,7 +3,6 @@ import { router } from "expo-router";
 import { View } from "react-native";
 
 import { DenseRow } from "@/components/dense-row";
-import { HallButton } from "@/components/hall-button";
 import { EmptyState } from "@/components/list-state";
 import { OfficeFrame, replyError } from "@/components/office-frame";
 import { PagedList } from "@/components/paged-list";
@@ -58,17 +57,10 @@ export default function OfficeResidents() {
         onRetry={list.retry}
         onRetryPage={() => list.loadNext(true)}
         header={
-          <>
-            <SearchField value={query} placeholder="Name, enrolment, or room" onChange={setQuery} />
-            <HallButton label="Add a resident" onPress={() => router.push("/staff/office/resident")} />
-          </>
+          <SearchField value={query} placeholder="Name, enrolment, or room" onChange={setQuery} />
         }
         empty={
-          <EmptyState
-            message={searching ? "No one matches" : "No residents yet"}
-            actionLabel={searching ? undefined : "Add a resident"}
-            onAction={searching ? undefined : () => router.push("/staff/office/resident")}
-          />
+          <EmptyState message={searching ? "No one matches" : "No residents yet"} />
         }
       >
         <View>

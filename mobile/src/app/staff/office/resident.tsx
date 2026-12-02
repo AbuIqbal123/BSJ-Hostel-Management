@@ -20,12 +20,10 @@ import {
   canResetPassword,
   canSuspendAccounts,
   passwordBody,
-  readCreatedResident,
   readPage,
   readPass,
   readResident,
   readRoom,
-  residentCreate,
   residentPatch,
   type IssuedPass,
   type OfficeResident,
@@ -37,7 +35,6 @@ import {
   identityKindLabel,
   type IdentityKind,
 } from "@/identity-document";
-import { PASSWORD_RULES } from "@/password-rules";
 import type { PickOutcome } from "@/pick-upload";
 import { prepareUpload } from "@/prepare-upload";
 import { useSession } from "@/session";
@@ -53,7 +50,6 @@ const BLANK: ResidentDraft = {
   guardianName: "",
   guardianPhone: "",
   status: "active",
-  temporaryPassword: "",
 };
 
 function fromAccount(account: OfficeResident): ResidentDraft {
@@ -66,7 +62,6 @@ function fromAccount(account: OfficeResident): ResidentDraft {
     guardianName: account.guardianName,
     guardianPhone: account.guardianPhone,
     status: account.status,
-    temporaryPassword: "",
   };
 }
 
@@ -285,48 +280,33 @@ export default function OfficeResident() {
     : rooms.slice(0, 8);
 
   const write = async (nextStatus: ResidentDraft["status"]) => {
-    if (cue.held) {
+    if (cue.held || !account) {
       return;
     }
-    const next = { ...draft, status: nextStatus, temporaryPassword: account ? "" : draft.temporaryPassword };
-    const body = account ? residentPatch(account, next) : residentCreate(next);
+    const next = { ...draft, status: nextStatus };
+    const body = residentPatch(account, next);
     if (typeof body === "string") {
       setError(body);
       return;
     }
-    if (account && Object.keys(body).length === 0) {
+    if (Object.keys(body).length === 0) {
       return;
     }
     cue.markBusy("save");
-    const reply = account
-      ? await staffRequest(`/admin/residents/${encodeURIComponent(account.id)}`, body, "PATCH")
-      : await staffRequest("/admin/residents", body);
+    const reply = await staffRequest(`/admin/residents/${encodeURIComponent(account.id)}`, body, "PATCH");
     if (!reply.ok) {
       setError(replyError(reply) ?? "The resident didn't save");
       cue.markFailure();
       return;
     }
-    if (account) {
-      const updated = readResident(reply.data);
-      if (!updated) {
-        setError("The resident didn't save");
-        cue.markFailure();
-        return;
-      }
-      setAccount(updated);
-      setDraft(fromAccount(updated));
-    } else {
-      const created = readCreatedResident(reply.data);
-      if (!created) {
-        setError("The resident didn't save");
-        cue.markFailure();
-        return;
-      }
-      setAccount(created.account);
-      setDraft(fromAccount(created.account));
-      setPass(created.pass);
-      setNote("Shown once");
+    const updated = readResident(reply.data);
+    if (!updated) {
+      setError("The resident didn't save");
+      cue.markFailure();
+      return;
     }
+    setAccount(updated);
+    setDraft(fromAccount(updated));
     setError(null);
     cue.markSuccess("save");
   };
@@ -442,11 +422,13 @@ export default function OfficeResident() {
   const showAccountSkeleton =
     useDelayedLoading(Boolean(id) && account === null && error === null) && error === null;
 
-  if (id && !account) {
+  if (!id || !account) {
     return (
       <OfficeFrame title="Resident">
         {error ? (
-          <ListError message={error} onRetry={() => loadAccount(id)} />
+          <ListError message={error} onRetry={() => (id ? loadAccount(id) : router.back())} />
+        ) : !id ? (
+          <ListError message="Choose a resident from the list" onRetry={() => router.back()} />
         ) : showAccountSkeleton ? (
           <SkeletonRows count={4} kind="row" />
         ) : null}
@@ -455,21 +437,21 @@ export default function OfficeResident() {
   }
 
   return (
-    <OfficeFrame title={account?.fullName ?? "New resident"}>
+    <OfficeFrame title={account.fullName}>
       <TextField
         label="Name"
         value={draft.fullName}
         onChangeText={fill("fullName")}
         autoCapitalize="sentences"
         maxLength={120}
-        editable={!account}
+        editable={false}
       />
       <TextField
         label="Enrolment number"
         value={draft.enrolmentNumber}
         onChangeText={fill("enrolmentNumber")}
         maxLength={40}
-        editable={!account}
+        editable={false}
       />
       <TextField
         label="Course"
@@ -477,7 +459,7 @@ export default function OfficeResident() {
         onChangeText={fill("course")}
         autoCapitalize="sentences"
         maxLength={120}
-        editable={!account}
+        editable={false}
       />
       <TextField label="Phone" value={draft.phone} onChangeText={fill("phone")} keyboardType="default" maxLength={16} />
       <TextField label="Guardian" value={draft.guardianName} onChangeText={fill("guardianName")} autoCapitalize="sentences" maxLength={120} />
@@ -514,22 +496,8 @@ export default function OfficeResident() {
           onChange={(value) => fill("status")(value === "suspended" ? "suspended" : "active")}
         />
       ) : null}
-      {account ? null : (
-        <View style={styles.password}>
-          <TextField label="Temporary password" value={draft.temporaryPassword} onChangeText={fill("temporaryPassword")} secureTextEntry maxLength={200} />
-          {draft.temporaryPassword.length > 0 && PASSWORD_RULES.some((rule) => !rule.test(draft.temporaryPassword)) ? (
-            <View>
-              {PASSWORD_RULES.filter((rule) => !rule.test(draft.temporaryPassword)).map((rule) => (
-                <Text key={rule.label} style={[text.error, { color: colors.inkSoft }]}>
-                  {rule.label}
-                </Text>
-              ))}
-            </View>
-          ) : null}
-        </View>
-      )}
       <HallButton
-        label={account ? "Save resident" : "Add resident"}
+        label="Save resident"
         busy={cue.busy("save")}
         succeeded={cue.succeeded("save")}
         disabled={cue.held}

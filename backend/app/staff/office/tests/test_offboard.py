@@ -332,23 +332,25 @@ def test_provost_offboard_frees_the_bed_and_keeps_history(database_path: Path) -
         repeat = client.post(f"/api/v1/admin/residents/{AISHA_ID}/offboard", headers=headers)
         assert repeat.status_code == 200
         assert repeat.json() == {"id": AISHA_ID, "outcome": "ok"}
+        # The enrolment is free again, so a new student signs herself up with it.
         created = client.post(
-            "/api/v1/admin/residents",
-            headers=headers,
-            json={
+            "/api/v1/auth/onboard",
+            data={
                 "full_name": "Maryam Siddiqui",
                 "enrolment_number": "24-GLLB-118",
+                "password": role_credential("next"),
                 "course": "B.A. LL.B. (Hons.)",
-                "room_id": ROOM_B204,
                 "phone": "+919811110000",
+                "block_id": BLOCK_B,
+                "room_id": ROOM_B204,
                 "guardian_name": "Imran Siddiqui",
                 "guardian_phone": "+919811110001",
-                "temporary_password": role_credential("next"),
+                "kind": "student_id",
             },
+            files={"document": ("student-id.jpg", b"\xff\xd8\xff\xe0student-id", "application/octet-stream")},
         )
         assert created.status_code == 201
-        assert created.json()["account"]["room_id"] == ROOM_B204
-        assert created.json()["account"]["enrolment_number"] == "24-GLLB-118"
+        assert created.json()["enrolment_number"] == "24-GLLB-118"
         nxt = sign_in(client, "24-GLLB-118", role_credential("next"))
         assert nxt["user"]["full_name"] == "Maryam Siddiqui"
 

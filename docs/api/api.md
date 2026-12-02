@@ -96,7 +96,6 @@ Do not edit this page by hand.
   - [DELETE `/api/v1/devices/push-token` — Stop push to this phone](#delete-api-v1-devices-push-token)
 - [Hall office](#tag-hall-office)
   - [GET `/api/v1/admin/residents` — List resident accounts](#get-api-v1-admin-residents)
-  - [POST `/api/v1/admin/residents` — Create a resident](#post-api-v1-admin-residents)
   - [POST `/api/v1/admin/residents/offboard` — Offboard residents](#post-api-v1-admin-residents-offboard)
   - [GET `/api/v1/admin/residents/{resident_id}` — Resident account](#get-api-v1-admin-residents-resident_id)
   - [PATCH `/api/v1/admin/residents/{resident_id}` — Update a resident](#patch-api-v1-admin-residents-resident_id)
@@ -165,8 +164,7 @@ lowercase letter, a number, and a symbol. Passwords are stored as Argon2id.
 Residents may self-onboard at `POST /api/v1/auth/onboard` (public on dev). On
 that form the resident phone and the guardian phone are Indian mobiles: `+91`
 followed by exactly 10 digits. The form selects the block and room and
-creates an active resident who can sign in immediately. A warden or the
-provost may still create residents. Only the provost creates staff.
+creates an active resident who can sign in immediately. Only the provost creates staff.
 A resident username is the enrolment number.
 
 A resident with no identity-document blob receives 403 `identity_document_required`
@@ -623,7 +621,8 @@ is needed, and again if signup is sent with that number.
 
 Set `ONBOARD_ENABLED` to false at launch. Signup and the enrolment
 check then return the same 403 and do not say whether the number is
-already an account. The hall office creates residents instead.
+already an account. A student who cannot sign up is sent to the hall
+office, and the office helps her sign up herself.
 
 **Request.** Required.
 
@@ -1445,7 +1444,7 @@ Body: [ErrorResponse](#schema-errorresponse).
 Caller: resident. Multipart field `document`, form field `kind`
 (`aadhaar`, `student_id`, or `passport`), and optional `note` of at most
 200 characters. This route stays open when she has no document yet, so
-an office-created resident can store hers. The hall reads the file header and ignores the
+a resident who has no document on file can store hers. The hall reads the file header and ignores the
 client's content type. JPEG starts `FF D8 FF`, PNG starts
 `89 50 4E 47 0D 0A 1A 0A`, and PDF starts `%PDF-`. Anything else is 415.
 Maximum size is 2 MiB; a larger file is 413. An empty or truncated file
@@ -5673,7 +5672,6 @@ Warden or provost for residents, staff listing and gate/warden edits, rooms, des
 | Method | Path | Purpose | Who |
 |---|---|---|---|
 | GET | `/api/v1/admin/residents` | [List resident accounts](#get-api-v1-admin-residents) | warden or provost |
-| POST | `/api/v1/admin/residents` | [Create a resident](#post-api-v1-admin-residents) | warden or provost |
 | POST | `/api/v1/admin/residents/offboard` | [Offboard residents](#post-api-v1-admin-residents-offboard) | provost |
 | GET | `/api/v1/admin/residents/{resident_id}` | [Resident account](#get-api-v1-admin-residents-resident_id) | warden or provost |
 | PATCH | `/api/v1/admin/residents/{resident_id}` | [Update a resident](#patch-api-v1-admin-residents-resident_id) | warden or provost |
@@ -5745,72 +5743,6 @@ Body: [ErrorResponse](#schema-errorresponse).
 #### 403
 
 The signed-in role cannot call this operation.
-
-Body: [ErrorResponse](#schema-errorresponse).
-
-
-### <a id="post-api-v1-admin-residents"></a>POST `/api/v1/admin/residents` — Create a resident
-
-`admin_create_resident`
-
-**Who.** warden or provost. Bearer access token.
-
-Caller: warden or provost. Username is the enrolment number. Required fields include
-the resident's own phone in E.164 form, as well as the room, guardian
-details, and temporary password. The response includes the hall pass
-payload once, so the office can place it on the resident's phone. Later
-reads of the account do not return the token.
-
-**Request.** Required.
-
-Body: [ResidentCreate](#schema-residentcreate).
-
-| Field | Required | Type | Notes |
-|---|---|---|---|
-| `full_name` | yes | string | 1–120 characters. |
-| `enrolment_number` | yes | string | 1–40 characters. |
-| `course` | no | string | at most 120 characters. |
-| `room_id` | yes | uuid |  |
-| `phone` | yes | string | The resident's own phone in E.164 with country code. Required on office create. Not the guardian phone. pattern `^\+[1-9][0-9]{7,14}$`. |
-| `guardian_name` | yes | string | Parent or guardian. Required. 1–120 characters. |
-| `guardian_phone` | yes | string | E.164 with country code, for example +919876543210. pattern `^\+[1-9][0-9]{7,14}$`. |
-| `temporary_password` | yes | string | 10–200 characters. |
-
-**Responses**
-
-#### 201
-
-Resident created.
-
-Body: [ResidentCreated](#schema-residentcreated).
-
-| Field | Required | Type | Notes |
-|---|---|---|---|
-| `account` | yes | [ResidentAccount](#schema-residentaccount) |  |
-| `hall_pass` | yes | [HallPass](#schema-hallpass) |  |
-
-#### 401
-
-The access token is missing or expired, or the username and password were refused.
-
-Body: [ErrorResponse](#schema-errorresponse).
-
-#### 403
-
-The signed-in role cannot call this operation.
-
-Body: [ErrorResponse](#schema-errorresponse).
-
-#### 409
-
-Enrolment number already in use. Code `duplicate_username`.
-That room is not in use. Code `room_inactive`.
-
-Body: [ErrorResponse](#schema-errorresponse).
-
-#### 422
-
-The JSON is the wrong shape, or a field fails a constraint that does not depend on existing rows.
 
 Body: [ErrorResponse](#schema-errorresponse).
 
@@ -6122,8 +6054,8 @@ Body: [ErrorResponse](#schema-errorresponse).
 **Who.** warden or provost. Bearer access token.
 
 Caller: warden or provost. Same multipart as the resident upload
-(`document`, `kind`, optional `note`). Used after office create, which
-does not store a file. Upsert. 201 the first time, 200 when replacing.
+(`document`, `kind`, optional `note`). Used for a resident who has no
+document on file. Upsert. 201 the first time, 200 when replacing.
 Metadata only. Gate staff receive 403 `forbidden`.
 
 **Parameters**
@@ -8547,26 +8479,6 @@ One of: `not_due`, `sent`, `failed`.
 | `limit` | yes | integer |  |
 | `offset` | yes | integer |  |
 | `items` | yes | list of [ResidentAccount](#schema-residentaccount) |  |
-
-### <a id="schema-residentcreate"></a>ResidentCreate
-
-| Field | Required | Type | Notes |
-|---|---|---|---|
-| `full_name` | yes | string | 1–120 characters. |
-| `enrolment_number` | yes | string | 1–40 characters. |
-| `course` | no | string | at most 120 characters. |
-| `room_id` | yes | uuid |  |
-| `phone` | yes | string | The resident's own phone in E.164 with country code. Required on office create. Not the guardian phone. pattern `^\+[1-9][0-9]{7,14}$`. |
-| `guardian_name` | yes | string | Parent or guardian. Required. 1–120 characters. |
-| `guardian_phone` | yes | string | E.164 with country code, for example +919876543210. pattern `^\+[1-9][0-9]{7,14}$`. |
-| `temporary_password` | yes | string | 10–200 characters. |
-
-### <a id="schema-residentcreated"></a>ResidentCreated
-
-| Field | Required | Type | Notes |
-|---|---|---|---|
-| `account` | yes | [ResidentAccount](#schema-residentaccount) |  |
-| `hall_pass` | yes | [HallPass](#schema-hallpass) |  |
 
 ### <a id="schema-offboardrequest"></a>OffboardRequest
 

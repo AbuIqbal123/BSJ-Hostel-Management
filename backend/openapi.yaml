@@ -37,8 +37,7 @@ info:
     Residents may self-onboard at `POST /api/v1/auth/onboard` (public on dev). On
     that form the resident phone and the guardian phone are Indian mobiles: `+91`
     followed by exactly 10 digits. The form selects the block and room and
-    creates an active resident who can sign in immediately. A warden or the
-    provost may still create residents. Only the provost creates staff.
+    creates an active resident who can sign in immediately. Only the provost creates staff.
     A resident username is the enrolment number.
 
     A resident with no identity-document blob receives 403 `identity_document_required`
@@ -345,7 +344,8 @@ paths:
 
         Set `ONBOARD_ENABLED` to false at launch. Signup and the enrolment
         check then return the same 403 and do not say whether the number is
-        already an account. The hall office creates residents instead.
+        already an account. A student who cannot sign up is sent to the hall
+        office, and the office helps her sign up herself.
       security: []
       requestBody:
         required: true
@@ -929,7 +929,7 @@ paths:
         Caller: resident. Multipart field `document`, form field `kind`
         (`aadhaar`, `student_id`, or `passport`), and optional `note` of at most
         200 characters. This route stays open when she has no document yet, so
-        an office-created resident can store hers. The hall reads the file header and ignores the
+        a resident who has no document on file can store hers. The hall reads the file header and ignores the
         client's content type. JPEG starts `FF D8 FF`, PNG starts
         `89 50 4E 47 0D 0A 1A 0A`, and PDF starts `%PDF-`. Anything else is 415.
         Maximum size is 2 MiB; a larger file is 413. An empty or truncated file
@@ -3547,44 +3547,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-    post:
-      tags: [Hall office]
-      operationId: admin_create_resident
-      summary: Create a resident
-      description: |
-        Caller: warden or provost. Username is the enrolment number. Required fields include
-        the resident's own phone in E.164 form, as well as the room, guardian
-        details, and temporary password. The response includes the hall pass
-        payload once, so the office can place it on the resident's phone. Later
-        reads of the account do not return the token.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ResidentCreate"
-      responses:
-        "201":
-          description: Resident created.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ResidentCreated"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "409":
-          description: |
-            Enrolment number already in use. Code `duplicate_username`.
-            That room is not in use. Code `room_inactive`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "422":
-          $ref: "#/components/responses/Unprocessable"
-
   /api/v1/admin/residents/offboard:
     post:
       tags: [Hall office]
@@ -3750,8 +3712,8 @@ paths:
       summary: Upload a resident identity document
       description: |
         Caller: warden or provost. Same multipart as the resident upload
-        (`document`, `kind`, optional `note`). Used after office create, which
-        does not store a file. Upsert. 201 the first time, 200 when replacing.
+        (`document`, `kind`, optional `note`). Used for a resident who has no
+        document on file. Upsert. 201 the first time, 200 when replacing.
         Metadata only. Gate staff receive 403 `forbidden`.
       parameters:
         - $ref: "#/components/parameters/ResidentId"
@@ -7162,56 +7124,6 @@ components:
               type: array
               items:
                 $ref: "#/components/schemas/ResidentAccount"
-
-    ResidentCreate:
-      type: object
-      additionalProperties: false
-      required: [full_name, enrolment_number, room_id, phone, guardian_name, guardian_phone, temporary_password]
-      properties:
-        full_name:
-          type: string
-          minLength: 1
-          maxLength: 120
-        enrolment_number:
-          type: string
-          minLength: 1
-          maxLength: 40
-        course:
-          type: string
-          maxLength: 120
-        room_id:
-          type: string
-          format: uuid
-        phone:
-          type: string
-          description: >
-            The resident's own phone in E.164 with country code. Required on
-            office create. Not the guardian phone.
-          pattern: "^\\+[1-9][0-9]{7,14}$"
-          example: "+919811112222"
-        guardian_name:
-          type: string
-          minLength: 1
-          maxLength: 120
-          description: Parent or guardian. Required.
-        guardian_phone:
-          type: string
-          description: E.164 with country code, for example +919876543210.
-          pattern: "^\\+[1-9][0-9]{7,14}$"
-        temporary_password:
-          type: string
-          minLength: 10
-          maxLength: 200
-
-    ResidentCreated:
-      type: object
-      additionalProperties: false
-      required: [account, hall_pass]
-      properties:
-        account:
-          $ref: "#/components/schemas/ResidentAccount"
-        hall_pass:
-          $ref: "#/components/schemas/HallPass"
 
     OffboardRequest:
       type: object
