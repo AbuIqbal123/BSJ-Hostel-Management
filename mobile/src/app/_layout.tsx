@@ -21,6 +21,7 @@ import { HallMark } from "@/components/hall-mark";
 import { PushRouter } from "@/components/push-router";
 import { applyHallUpdate } from "@/hall-update";
 import { leavesWhenSignedIn, routeSettled } from "@/launch";
+import { initObservability, wrapRoot } from "@/observability";
 import { pushSupported } from "@/push";
 import { ignore } from "@/safe";
 import { SessionProvider, useSession } from "@/session";
@@ -30,6 +31,7 @@ import { useHallColors } from "@/theme/colors";
 import { EASE_OUT } from "@/theme/motion";
 import { text } from "@/theme/text";
 
+initObservability();
 SplashScreen.preventAutoHideAsync();
 
 const LAUNCH_MS = 750;
@@ -177,7 +179,7 @@ function AppShell({ fontsReady }: { fontsReady: boolean }) {
   );
 }
 
-export default function RootLayout() {
+function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     ...Feather.font,
     SourceSans3_400Regular,
@@ -196,6 +198,8 @@ export default function RootLayout() {
     </AppearanceProvider>
   );
 }
+
+export default wrapRoot(RootLayout);
 
 const styles = StyleSheet.create({
   shell: { flex: 1 },
