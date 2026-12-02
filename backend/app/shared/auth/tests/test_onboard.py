@@ -535,6 +535,13 @@ def test_onboard_without_document_creates_nothing(
         )
         assert _user_count(database_path) == 0
         assert _stored_document(database_path) == []
+        # The refused signup leaves no usable account behind: the same
+        # credentials cannot sign in.
+        sign_in = client.post(
+            "/api/v1/auth/login",
+            json={"username": "24-GLLB-220", "password": role_credential("onboard")},
+        )
+        assert_error(sign_in, 401, "unauthenticated", "Username or password is wrong.")
 
 
 def test_onboard_with_unsupported_document_creates_nothing(
@@ -561,6 +568,13 @@ def test_onboard_with_unsupported_document_creates_nothing(
         )
         assert _user_count(database_path) == 0
         assert _stored_document(database_path) == []
+        # The refused signup leaves no usable account behind: the same
+        # credentials cannot sign in.
+        sign_in = client.post(
+            "/api/v1/auth/login",
+            json={"username": "24-GLLB-220", "password": role_credential("onboard")},
+        )
+        assert_error(sign_in, 401, "unauthenticated", "Username or password is wrong.")
 
 
 def test_onboard_with_full_room_stores_no_document(
