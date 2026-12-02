@@ -2,6 +2,7 @@ import { describe, expect, it } from "@jest/globals";
 
 import { decidesRequests } from "@/staff";
 
+import * as office from "@/office";
 import {
   AUDIT_CSV_HEADER,
   LATE_PLACEHOLDERS,
@@ -264,6 +265,15 @@ describe("hall office display", () => {
     ).toEqual({ job_title: "Senior gatekeeper", status: "suspended" });
     expect(passwordBody("short")).toBe("Set a temporary password");
     expect(passwordBody("Correct-Horse-1")).toEqual({ temporary_password: "Correct-Horse-1" });
+  });
+
+  it("offers no way to create a resident: the office client has no create call", () => {
+    // The office cannot create student accounts, so no screen can call a
+    // create endpoint that no longer exists. Staff creation stays.
+    const exports = office as unknown as Record<string, unknown>;
+    expect(exports.residentCreate).toBeUndefined();
+    expect(exports.readCreatedResident).toBeUndefined();
+    expect(typeof exports.staffCreate).toBe("function");
   });
 
   it("reads blocks, texts, and the audit log, and checks the register CSV header", () => {
