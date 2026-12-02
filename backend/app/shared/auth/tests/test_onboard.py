@@ -21,6 +21,8 @@ BLOCK_B = "d032aad6-a203-5ea0-ba9a-3a9257edbfc8"
 ROOM_B = "d4400000-0000-4000-8000-000000000204"
 ROOM_A = "d4400000-0000-4000-8000-000000000104"
 NOW = datetime(2026, 9, 30, 12, 0, tzinfo=timezone.utc)
+PNG = b"\x89PNG\r\n\x1a\nstudent-id"
+GIF = b"GIF89a-not-a-photo"
 
 
 class FrozenClock:
@@ -56,9 +58,22 @@ def _body(**overrides: object) -> dict:
         "room_id": ROOM_B,
         "guardian_name": "Rashid Khan",
         "guardian_phone": "+919876543210",
+        "kind": "student_id",
     }
     payload.update(overrides)
     return payload
+
+
+def _document(content: bytes = PNG, filename: str = "student-id.png") -> dict:
+    return {"document": (filename, content, "application/octet-stream")}
+
+
+def _post_onboard(client: TestClient, **overrides: object) -> object:
+    return client.post(
+        "/api/v1/auth/onboard",
+        data=_body(**overrides),
+        files=_document(),
+    )
 
 
 def read_resident(path: Path) -> dict:
@@ -108,7 +123,7 @@ def test_resident_onboard(database_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
         missing = dict(_body())
         missing.pop("phone")
-        refused_phone = client.post("/api/v1/auth/onboard", json=missing)
+        refused_phone = client.post("/api/v1/auth/onboard", data=missing, files=_document())
         assert_error(
             refused_phone,
             422,
@@ -117,7 +132,7 @@ def test_resident_onboard(database_path: Path, monkeypatch: pytest.MonkeyPatch) 
             "phone",
         )
 
-        short = client.post("/api/v1/auth/onboard", json=_body(password="short"))
+        short = client.post("/api/v1/auth/onboard", data=_body(password="short"), files=_document())
         assert_error(
             short,
             422,
@@ -127,7 +142,7 @@ def test_resident_onboard(database_path: Path, monkeypatch: pytest.MonkeyPatch) 
         )
 
         for weak_password in ("lowercase1!", "UPPERCASE1!", "NoDigits!!!", "NoSymbol123"):
-            weak = client.post("/api/v1/auth/onboard", json=_body(password=weak_password))
+            weak = client.post("/api/v1/auth/onboard", data=_body(password=weak_password), files=_document())
             assert_error(
                 weak,
                 422,
@@ -137,7 +152,7 @@ def test_resident_onboard(database_path: Path, monkeypatch: pytest.MonkeyPatch) 
             )
 
         for bad_phone in ("+14155552671", "+91987654321", "+9198765432101", "919876543210"):
-            refused = client.post("/api/v1/auth/onboard", json=_body(phone=bad_phone))
+            refused = client.post("/api/v1/auth/onboard", data=_body(phone=bad_phone), files=_document())
             assert_error(
                 refused,
                 422,
@@ -147,7 +162,8 @@ def test_resident_onboard(database_path: Path, monkeypatch: pytest.MonkeyPatch) 
             )
         refused_guardian = client.post(
             "/api/v1/auth/onboard",
-            json=_body(guardian_phone="+447911123456"),
+            data=_body(guardian_phone="+447911123456"),
+            files=_document(),
         )
         assert_error(
             refused_guardian,
@@ -159,7 +175,8 @@ def test_resident_onboard(database_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
         wrong_block = client.post(
             "/api/v1/auth/onboard",
-            json=_body(block_id=BLOCK_A),
+            data=_body(block_id=BLOCK_A),
+            files=_document(),
         )
         assert_error(
             wrong_block,
@@ -170,7 +187,7 @@ def test_resident_onboard(database_path: Path, monkeypatch: pytest.MonkeyPatch) 
         )
         assert wrong_block.status_code != 409
 
-        created = client.post("/api/v1/auth/onboard", json=_body())
+        created = client.post("/api/v1/auth/onboard", data=_body(), files=_document())
         assert created.status_code == 201
         body = created.json()
         assert body == expected["response"]
@@ -191,7 +208,8 @@ def test_resident_onboard(database_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
         taken = client.post(
             "/api/v1/auth/onboard",
-            json=_body(enrolment_number="24-gllb-220", full_name="Someone Else"),
+            data=_body(enrolment_number="24-gllb-220", full_name="Someone Else"),
+            files=_document(),
         )
         assert_error(
             taken,
@@ -233,7 +251,8 @@ def test_resident_onboard(database_path: Path, monkeypatch: pytest.MonkeyPatch) 
         for _ in range(3):
             again = client.post(
                 "/api/v1/auth/onboard",
-                json=_body(enrolment_number="24-gllb-220"),
+                data=_body(enrolment_number="24-gllb-220"),
+                files=_document(),
             )
             assert_error(
                 again,
@@ -244,7 +263,8 @@ def test_resident_onboard(database_path: Path, monkeypatch: pytest.MonkeyPatch) 
             )
         blocked = client.post(
             "/api/v1/auth/onboard",
-            json=_body(enrolment_number="24-gllb-220"),
+            data=_body(enrolment_number="24-gllb-220"),
+            files=_document(),
         )
         assert_error(
             blocked,
@@ -270,7 +290,7 @@ def test_taken_enrolment_is_not_a_password_error(
         )
         assert free.status_code == 204
         assert free.content == b""
-        created = client.post("/api/v1/auth/onboard", json=_body())
+        created = client.post("/api/v1/auth/onboard", data=_body(), files=_document())
         assert created.status_code == 201
         taken = client.post(
             "/api/v1/auth/onboard/enrolment",
@@ -286,7 +306,8 @@ def test_taken_enrolment_is_not_a_password_error(
         assert old_message not in json.dumps(taken.json())
         finished = client.post(
             "/api/v1/auth/onboard",
-            json=_body(enrolment_number="24-gllb-220", full_name="Someone Else"),
+            data=_body(enrolment_number="24-gllb-220", full_name="Someone Else"),
+            files=_document(),
         )
         assert_error(
             finished,
@@ -346,7 +367,7 @@ def test_signup_race_returns_room_full(database_path: Path, monkeypatch: pytest.
     with TestClient(app) as client:
         issue_rooms(database_path)
         _fill_room(database_path, ROOM_B, 2)
-        refused = client.post("/api/v1/auth/onboard", json=_body())
+        refused = client.post("/api/v1/auth/onboard", data=_body(), files=_document())
         assert_error(
             refused,
             422,
@@ -385,10 +406,11 @@ def test_closed_signup_asks_for_the_hall_office(
                 before = counted.execute("SELECT COUNT(*) FROM users").fetchone()[0]
             finally:
                 counted.close()
-            fresh = client.post("/api/v1/auth/onboard", json=_body())
+            fresh = client.post("/api/v1/auth/onboard", data=_body(), files=_document())
             taken = client.post(
                 "/api/v1/auth/onboard",
-                json=_body(enrolment_number="24-FULL-001"),
+                data=_body(enrolment_number="24-FULL-001"),
+                files=_document(),
             )
             fresh_check = client.post(
                 "/api/v1/auth/onboard/enrolment",
@@ -426,3 +448,142 @@ def test_closed_signup_asks_for_the_hall_office(
             json={"enrolment_number": "24-NEW-009"},
         )
         assert opened.status_code == 204
+
+
+def _stored_document(path: Path) -> list:
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute(
+            """
+            SELECT resident_identity_documents.size_bytes,
+                   residents.identity_document_kind,
+                   residents.identity_document_uploaded_by,
+                   residents.identity_document_uploaded_at
+            FROM resident_identity_documents
+            JOIN residents
+              ON residents.user_id = resident_identity_documents.resident_user_id
+            """
+        ).fetchall()
+    finally:
+        connection.close()
+
+
+def _user_count(path: Path) -> int:
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    finally:
+        connection.close()
+
+
+def test_onboard_stores_identity_document_with_the_account(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Signup is atomic: the account and its required document arrive together."""
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        issue_rooms(database_path)
+        created = _post_onboard(client)
+        assert created.status_code == 201
+        assert created.json()["enrolment_number"] == "24-GLLB-220"
+        stored = _stored_document(database_path)
+        assert len(stored) == 1
+        size, kind, uploaded_by, uploaded_at = stored[0]
+        assert size == len(PNG)
+        assert kind == "student_id"
+        assert uploaded_at == "2026-09-30T12:00:00Z"
+        connection = sqlite3.connect(database_path)
+        try:
+            user_id = connection.execute(
+                "SELECT id FROM users WHERE username = '24-GLLB-220'"
+            ).fetchone()[0]
+        finally:
+            connection.close()
+        assert uploaded_by == user_id
+        signed_in = client.post(
+            "/api/v1/auth/login",
+            json={"username": "24-GLLB-220", "password": role_credential("onboard")},
+        )
+        assert signed_in.status_code == 200
+        home = client.get(
+            "/api/v1/me/home",
+            headers={"Authorization": f"Bearer {signed_in.json()['access_token']}"},
+        )
+        assert home.status_code == 200
+
+
+def test_onboard_without_document_creates_nothing(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No document in the request means no account: the gate never sees a half signup."""
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        issue_rooms(database_path)
+        refused = client.post("/api/v1/auth/onboard", data=_body())
+        assert_error(
+            refused,
+            422,
+            "validation_error",
+            "Choose an identity document.",
+            "document",
+        )
+        assert _user_count(database_path) == 0
+        assert _stored_document(database_path) == []
+
+
+def test_onboard_with_unsupported_document_creates_nothing(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A document the hall cannot store is refused before any account exists."""
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        issue_rooms(database_path)
+        refused = client.post(
+            "/api/v1/auth/onboard",
+            data=_body(),
+            files=_document(content=GIF, filename="id.gif"),
+        )
+        assert_error(
+            refused,
+            415,
+            "unsupported_media_type",
+            "Identity document must be a JPEG, PNG, or PDF.",
+            "document",
+        )
+        assert _user_count(database_path) == 0
+        assert _stored_document(database_path) == []
+
+
+def test_onboard_with_full_room_stores_no_document(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused signup stores neither the account nor the document that came with it."""
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        issue_rooms(database_path)
+        _fill_room(database_path, ROOM_B, 2)
+        # The test fixture grants documents to SQL-seeded residents, so the
+        # check is that the refused signup adds none of its own.
+        before = _stored_document(database_path)
+        refused = _post_onboard(client)
+        assert_error(
+            refused,
+            422,
+            "validation_error",
+            "This room already has as many residents as it has beds.",
+            "room_id",
+        )
+        assert _user_count(database_path) == 2
+        assert _stored_document(database_path) == before

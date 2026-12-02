@@ -10,9 +10,14 @@ from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.shared import clock
+from app.residents.identity.documents import (
+    read_identity_upload_with_fields,
+    save_identity_document,
+)
+from app.shared import clock, documents
 from app.shared.config import get_settings
 from app.shared.audit import record_audit
 from app.shared.db import INTEGRITY_ERRORS, get_connection
@@ -383,14 +388,38 @@ class ResidentOnboardResponse(BaseModel):
     message: str
 
 
+_ONBOARD_FIELDS = (
+    "full_name",
+    "enrolment_number",
+    "password",
+    "course",
+    "phone",
+    "block_id",
+    "room_id",
+    "guardian_name",
+    "guardian_phone",
+)
+
+
+def _onboard_body(fields: dict[str, str]) -> ResidentOnboardRequest:
+    """The account fields from the signup form, shaped like the old JSON body."""
+    try:
+        return ResidentOnboardRequest.model_validate(
+            {key: fields[key] for key in _ONBOARD_FIELDS if key in fields}
+        )
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc
+
+
 @router.post("/onboard", status_code=201)
-def onboard_resident(
-    body: ResidentOnboardRequest,
+async def onboard_resident(
     request: Request,
     connection: ConnectionDep,
 ) -> ResidentOnboardResponse:
     login_limiter.check(client_key(request.client.host if request.client else None))
     _refuse_when_onboard_closed()
+    upload, fields = await read_identity_upload_with_fields(request)
+    body = _onboard_body(fields)
     full_name = body.full_name.strip()
     enrolment = body.enrolment_number.strip()
     guardian_name = body.guardian_name.strip()
@@ -452,6 +481,19 @@ def onboard_resident(
         if "beds" in message:
             raise ApiError(422, "validation_error", _ROOM_FULL, field="room_id") from exc
         raise
+    save_identity_document(
+        connection,
+        resident_user_id=user_id,
+        content=upload.content,
+        content_type=upload.content_type,
+        original_name=documents.display_filename(
+            upload.filename, fallback="identity-document"
+        ),
+        kind=upload.kind,
+        note=upload.note,
+        uploaded_by=user_id,
+        now_text=now_text,
+    )
     record_audit(
         connection,
         now_text,

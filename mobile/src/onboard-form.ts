@@ -1,6 +1,8 @@
 /** Signup field checks and course list for onboarding. */
 
+import { identityDocumentForm, type IdentityFile } from "@/identity-document";
 import { PASSWORD_RULES } from "@/password-rules";
+import type { OnboardBody } from "@/resident-client";
 
 export const ONBOARD_COURSES = [
   "BA LLB",
@@ -72,4 +74,26 @@ export function onboardPhoneError(value: string): string | null {
 
 export function isOnboardCourse(value: string | null): value is (typeof ONBOARD_COURSES)[number] {
   return value !== null && (ONBOARD_COURSES as readonly string[]).includes(value);
+}
+
+/** Signup in one request: the account fields and the identity document together. */
+export function onboardFormData(
+  body: OnboardBody,
+  file: IdentityFile,
+  note: string,
+): FormData {
+  const form = identityDocumentForm(file, "student_id", note);
+  form.append("full_name", body.full_name.trim());
+  form.append("enrolment_number", body.enrolment_number.trim());
+  form.append("password", body.password);
+  form.append("phone", body.phone.trim());
+  form.append("block_id", body.block_id);
+  form.append("room_id", body.room_id);
+  form.append("guardian_name", body.guardian_name.trim());
+  form.append("guardian_phone", body.guardian_phone.trim());
+  const course = body.course?.trim();
+  if (course) {
+    form.append("course", course);
+  }
+  return form;
 }

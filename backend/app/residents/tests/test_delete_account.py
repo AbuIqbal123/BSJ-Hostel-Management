@@ -143,7 +143,7 @@ def test_resident_without_identity_document_can_delete(
         issue_rooms(database_path)
         created = client.post(
             "/api/v1/auth/onboard",
-            json={
+            data={
                 "full_name": "No Document Yet",
                 "enrolment_number": "24-GLLB-901",
                 "password": role_credential("onboard-delete"),
@@ -153,6 +153,14 @@ def test_resident_without_identity_document_can_delete(
                 "room_id": "d4400000-0000-4000-8000-000000000204",
                 "guardian_name": "Guardian",
                 "guardian_phone": "+919876543210",
+                "kind": "student_id",
+            },
+            files={
+                "document": (
+                    "student-id.jpg",
+                    b"\xff\xd8\xff\xe0student-id",
+                    "application/octet-stream",
+                )
             },
         )
         assert created.status_code == 201

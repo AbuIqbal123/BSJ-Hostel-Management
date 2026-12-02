@@ -603,6 +603,14 @@ an **active** resident from the phone. Required fields: `full_name`,
 `enrolment_number`, `password`, `phone`, `block_id`, `room_id`,
 `guardian_name`, and `guardian_phone`. Optional: `course`.
 
+The request is multipart. It carries the identity document with the
+account: field `document` (JPEG, PNG, or PDF, at most 2 MiB), field
+`kind` (always `student_id` at signup), and optional `note` of at most
+200 characters. The account and the document are created together in
+one transaction, so a refused document means no account exists, and a
+refused account means no document is stored. There is no window where
+an account exists without its required document.
+
 She chooses the block and room on this form from the seeded resident
 inventory returned by `GET /api/v1/auth/onboard/options`. The account can
 sign in immediately at `POST /api/v1/auth/login`; this call does not
@@ -619,33 +627,22 @@ already an account. The hall office creates residents instead.
 
 **Request.** Required.
 
-Body: [ResidentOnboardRequest](#schema-residentonboardrequest).
+Body: object.
 
 | Field | Required | Type | Notes |
 |---|---|---|---|
-| `full_name` | yes | string | 1–120 characters. |
-| `enrolment_number` | yes | string | Roll / enrolment number. Becomes the username. Unique hall-wide, ignoring capitals. 1–40 characters. |
-| `password` | yes | string | First password she chooses. Stored as Argon2id. Not returned. Sample bodies in this repository omit the value; the field is required. At least 10 characters, with one uppercase letter, one lowercase letter, one number, and one symbol (a character that is not a letter or number). Shorter than 10 says "Use at least 10 characters." Missing a class says "Include an uppercase letter, a lowercase letter, a number, and a symbol.". 10–200 characters. pattern `^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).+$`. |
-| `course` | no | string | Optional. For example B.A. LL.B. (Hons.). at most 120 characters. |
-| `phone` | yes | string | The resident's own Indian mobile. +91 followed by exactly 10 digits. Required on self-onboard. Not the guardian phone. Another country or another length says "Use an Indian mobile: +91 and exactly 10 digits.". pattern `^\+91[0-9]{10}$`. |
-| `block_id` | yes | uuid | The block selected for self-onboard. The room must belong to it. |
-| `room_id` | yes | uuid | The active room selected for self-onboard. |
-| `guardian_name` | yes | string | Parent or guardian the hall contacts. 1–120 characters. |
-| `guardian_phone` | yes | string | Guardian Indian mobile. +91 followed by exactly 10 digits. Late and return SMS go here. Another country or another length says "Use an Indian mobile: +91 and exactly 10 digits.". pattern `^\+91[0-9]{10}$`. |
-
-**Example**
-
-```json
-{
-  "full_name": "Aisha Khan",
-  "enrolment_number": "24-GLLB-118",
-  "phone": "+919811112222",
-  "block_id": "00000000-0000-4000-8000-0000000000b1",
-  "room_id": "00000000-0000-4000-8000-000000000204",
-  "guardian_name": "Rashid Khan",
-  "guardian_phone": "+919876543210"
-}
-```
+| `full_name` | yes | string | at most 120 characters. |
+| `enrolment_number` | yes | string | at most 40 characters. |
+| `password` | yes | string | At least 10 characters, with an upper-case letter, a lower-case letter, a digit, and a symbol. |
+| `phone` | yes | string | Indian mobile, `+91` and exactly 10 digits. |
+| `block_id` | yes | uuid |  |
+| `room_id` | yes | uuid |  |
+| `guardian_name` | yes | string | at most 120 characters. |
+| `guardian_phone` | yes | string | Indian mobile, `+91` and exactly 10 digits. |
+| `course` | no | string | at most 120 characters. |
+| `document` | yes | binary | JPEG, PNG, or PDF, at most 2 MiB. The type is taken from the file header. |
+| `kind` | yes | `student_id` |  |
+| `note` | no | string | at most 200 characters. |
 
 **Responses**
 
@@ -676,7 +673,9 @@ Body: [ResidentOnboardResponse](#schema-residentonboardresponse).
 
 A field is missing or invalid. A taken enrolment, ignoring
 capitals, names `enrolment_number` and says that number is already
-an account.
+an account. A missing, empty, or truncated document, a `kind` other
+than `student_id`, or a `note` longer than 200 characters is also
+refused here, and then no account is created.
 
 Body: [ErrorResponse](#schema-errorresponse).
 
@@ -693,6 +692,18 @@ Body: [ErrorResponse](#schema-errorresponse).
   }
 }
 ```
+
+#### 413
+
+The document is larger than 2 MiB. Code `payload_too_large`. No account is created.
+
+Body: [ErrorResponse](#schema-errorresponse).
+
+#### 415
+
+The document header is not JPEG, PNG, or PDF. Code `unsupported_media_type`. No account is created.
+
+Body: [ErrorResponse](#schema-errorresponse).
 
 #### 403
 
@@ -1434,7 +1445,7 @@ Body: [ErrorResponse](#schema-errorresponse).
 Caller: resident. Multipart field `document`, form field `kind`
 (`aadhaar`, `student_id`, or `passport`), and optional `note` of at most
 200 characters. This route stays open when she has no document yet, so
-signup can finish. The hall reads the file header and ignores the
+an office-created resident can store hers. The hall reads the file header and ignores the
 client's content type. JPEG starts `FF D8 FF`, PNG starts
 `89 50 4E 47 0D 0A 1A 0A`, and PDF starts `%PDF-`. Anything else is 415.
 Maximum size is 2 MiB; a larger file is 413. An empty or truncated file
@@ -7591,20 +7602,6 @@ Each JSON object used above. An operation section already shows the fields for i
 |---|---|---|---|
 | `current_password` | yes | string | 1–200 characters. |
 | `new_password` | yes | string | At least 10 characters, with one uppercase letter, one lowercase letter, one number, and one symbol (a character that is not a letter or number). Shorter than 10 says "Use at least 10 characters." Missing a class says "Include an uppercase letter, a lowercase letter, a number, and a symbol.". 10–200 characters. pattern `^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).+$`. |
-
-### <a id="schema-residentonboardrequest"></a>ResidentOnboardRequest
-
-| Field | Required | Type | Notes |
-|---|---|---|---|
-| `full_name` | yes | string | 1–120 characters. |
-| `enrolment_number` | yes | string | Roll / enrolment number. Becomes the username. Unique hall-wide, ignoring capitals. 1–40 characters. |
-| `password` | yes | string | First password she chooses. Stored as Argon2id. Not returned. Sample bodies in this repository omit the value; the field is required. At least 10 characters, with one uppercase letter, one lowercase letter, one number, and one symbol (a character that is not a letter or number). Shorter than 10 says "Use at least 10 characters." Missing a class says "Include an uppercase letter, a lowercase letter, a number, and a symbol.". 10–200 characters. pattern `^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).+$`. |
-| `course` | no | string | Optional. For example B.A. LL.B. (Hons.). at most 120 characters. |
-| `phone` | yes | string | The resident's own Indian mobile. +91 followed by exactly 10 digits. Required on self-onboard. Not the guardian phone. Another country or another length says "Use an Indian mobile: +91 and exactly 10 digits.". pattern `^\+91[0-9]{10}$`. |
-| `block_id` | yes | uuid | The block selected for self-onboard. The room must belong to it. |
-| `room_id` | yes | uuid | The active room selected for self-onboard. |
-| `guardian_name` | yes | string | Parent or guardian the hall contacts. 1–120 characters. |
-| `guardian_phone` | yes | string | Guardian Indian mobile. +91 followed by exactly 10 digits. Late and return SMS go here. Another country or another length says "Use an Indian mobile: +91 and exactly 10 digits.". pattern `^\+91[0-9]{10}$`. |
 
 ### <a id="schema-residentonboardresponse"></a>ResidentOnboardResponse
 

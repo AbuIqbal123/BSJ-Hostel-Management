@@ -30,7 +30,6 @@ import {
   onboardPersonError as personError,
   onboardPhoneError as phoneError,
 } from "@/onboard-form";
-import { uploadOwnIdentityDocument } from "@/identity-document";
 import { passwordRulesMet } from "@/password-rules";
 import {
   SIGNUP_STEPS,
@@ -42,7 +41,6 @@ import {
 import type { PickOutcome } from "@/pick-upload";
 import { prepareUpload } from "@/prepare-upload";
 import { isRecord } from "@/json";
-import { ignore } from "@/safe";
 import { errorMessage, hallFetch, useSession } from "@/session";
 import { transportMessage, UNREACHABLE_MESSAGE } from "@/network-state";
 import { useHallColors } from "@/theme/colors";
@@ -169,7 +167,6 @@ type SignupDraft = {
   blockId: string | null;
   roomId: string | null;
   blockTouched: boolean;
-  accountCreated: boolean;
 };
 
 function emptySignupDraft(): SignupDraft {
@@ -187,33 +184,9 @@ function emptySignupDraft(): SignupDraft {
     blockId: null,
     roomId: null,
     blockTouched: false,
-    accountCreated: false,
   };
 }
 
-/** A token for the upload, without storing a session that would leave this screen. */
-async function accessToken(
-  username: string,
-  password: string,
-): Promise<{ token: string } | { message: string }> {
-  try {
-    const response = await hallFetch("/api/v1/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: username.trim(), password }),
-    });
-    if (!response.ok) {
-      return { message: await errorMessage(response) };
-    }
-    const body = (await response.json()) as { access_token?: unknown };
-    if (typeof body.access_token !== "string" || body.access_token.length === 0) {
-      return { message: UNREACHABLE_MESSAGE };
-    }
-    return { token: body.access_token };
-  } catch (error) {
-    return { message: transportMessage(error) };
-  }
-}
 
 let signupDraft = emptySignupDraft();
 
@@ -256,7 +229,6 @@ export default function OnboardScreen() {
   const showStepRef = useRef<(next: number) => void>(() => {});
   const backLock = useRef(false);
   const blockTouched = useRef(signupDraft.blockTouched);
-  const accountCreated = useRef(signupDraft.accountCreated);
   const pending = useRef(false);
   const keepDraft = useRef(true);
   const fullNameField = useFieldMessage();
@@ -298,7 +270,6 @@ export default function OnboardScreen() {
       blockId,
       roomId,
       blockTouched: blockTouched.current,
-      accountCreated: accountCreated.current,
     };
   }, [
     blockId,
@@ -568,8 +539,13 @@ export default function OnboardScreen() {
     pending.current = true;
     setBusy(true);
     try {
-      if (!accountCreated.current) {
-        const message = await onboard({
+      if (!identityFile) {
+        setIdentityIssue(identityStepError(false, identityNote));
+        showStep(1);
+        return;
+      }
+      const message = await onboard(
+        {
           full_name: fullName,
           enrolment_number: enrolment,
           password,
@@ -579,52 +555,28 @@ export default function OnboardScreen() {
           course,
           block_id: selectedBlock.id,
           room_id: selectedRoom.id,
-        });
-        if (message) {
-          const recovery = signupRecovery(message);
-          if (recovery?.step === 0) {
-            setEnrolmentTaken(message);
-            enrolmentField.reveal();
-            showStep(0);
-            return;
-          }
-          if (recovery?.refetchRooms) {
-            setRoomFull(message);
-            showStep(3);
-            await loadOptions();
-            return;
-          }
-          setError(message);
-          return;
-        }
-        accountCreated.current = true;
-        signupDraft = { ...signupDraft, accountCreated: true };
-      }
-      if (!identityFile) {
-        setIdentityIssue(identityStepError(false, identityNote));
-        showStep(1);
-        return;
-      }
-      const signed = await accessToken(enrolment, password);
-      if (!("token" in signed)) {
-        setError(signed.message);
-        return;
-      }
-      const uploaded = await uploadOwnIdentityDocument(
-        signed.token,
+        },
         identityFile,
-        "student_id",
         identityNote,
       );
-      if (uploaded) {
-        setError(uploaded);
+      if (message) {
+        const recovery = signupRecovery(message);
+        if (recovery?.step === 0) {
+          setEnrolmentTaken(message);
+          enrolmentField.reveal();
+          showStep(0);
+          return;
+        }
+        if (recovery?.refetchRooms) {
+          setRoomFull(message);
+          showStep(3);
+          await loadOptions();
+          return;
+        }
+        setError(message);
         return;
       }
       const signInError = await signIn(enrolment, password);
-      void hallFetch("/api/v1/auth/logout", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${signed.token}` },
-      }).then(ignore, ignore);
       if (signInError) {
         setError(signInError);
         return;
