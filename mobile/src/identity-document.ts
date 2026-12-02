@@ -1,3 +1,9 @@
+import {
+  multipartFilePart,
+  type FileBytesReader,
+  type MultipartFile,
+} from "@/multipart-file";
+
 export type IdentityKind = "aadhaar" | "student_id" | "passport";
 
 /** The hall's error code when a resident has no identity document stored. */
@@ -20,16 +26,17 @@ export function identityKindLabel(kind: string): string {
   return IDENTITY_KINDS.find((item) => item.id === kind)?.label ?? kind;
 }
 
-export type IdentityFile = {
-  uri: string;
-  name: string;
-  type: string;
-};
+export type IdentityFile = MultipartFile;
 
 /** The multipart body for resident identity document requests. */
-export function identityDocumentForm(file: IdentityFile, kind: IdentityKind, note: string): FormData {
+export function identityDocumentForm(
+  file: IdentityFile,
+  kind: IdentityKind,
+  note: string,
+  readBytes?: FileBytesReader,
+): FormData {
   const form = new FormData();
-  form.append("document", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+  form.append("document", multipartFilePart(file, readBytes));
   form.append("kind", kind);
   const trimmed = note.trim();
   if (trimmed.length > 0) {

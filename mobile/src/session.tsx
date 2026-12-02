@@ -29,6 +29,7 @@ import {
   type IdentityFile,
   type IdentityKind,
 } from "@/identity-document";
+import { multipartFilePart } from "@/multipart-file";
 import { transportMessage, UNREACHABLE_MESSAGE } from "@/network-state";
 import { onboardFormData } from "@/onboard-form";
 import { isRecord } from "@/json";
@@ -1198,8 +1199,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     try {
       const form = new FormData();
-      // React Native fetch reads this shape. The hall sniffs the bytes and ignores the type.
-      form.append(fields?.name ?? "evidence", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+      form.append(fields?.name ?? "evidence", multipartFilePart(file));
       for (const [key, value] of Object.entries(fields?.extra ?? {})) {
         form.append(key, value);
       }
