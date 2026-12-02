@@ -536,29 +536,11 @@ class ResidentAccountPage(BaseModel):
     items: list[ResidentAccount]
 
 
-class ResidentCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    full_name: str = Field(min_length=1, max_length=120)
-    enrolment_number: str = Field(min_length=1, max_length=40)
-    course: str | None = Field(default=None, max_length=120)
-    room_id: str
-    phone: str = Field(pattern=r"^\+[1-9][0-9]{7,14}$")
-    guardian_name: str = Field(min_length=1, max_length=120)
-    guardian_phone: str = Field(pattern=r"^\+[1-9][0-9]{7,14}$")
-    temporary_password: str = Field(min_length=10, max_length=200)
-
-
 class HallPass(BaseModel):
     model_config = ConfigDict(extra="forbid")
     qr_payload: str
     full_name: str
     room_label: str
-
-
-class ResidentCreated(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    account: ResidentAccount
-    hall_pass: HallPass
 
 
 class ResidentUpdate(BaseModel):

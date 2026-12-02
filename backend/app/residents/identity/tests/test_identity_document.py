@@ -67,24 +67,74 @@ def _upload(
     )
 
 
-def _office_resident(client: TestClient) -> None:
-    """The hall office creates a resident, who starts with no identity document."""
-    provost = _sign_in(client, "provost.halima", role_credential("provost"))
-    created = client.post(
-        "/api/v1/admin/residents",
-        headers=_bearer(provost["access_token"]),
-        json={
-            "full_name": "Fatima Noor",
-            "enrolment_number": "24-GLLB-220",
-            "course": "B.A. LL.B. (Hons.)",
-            "phone": "+919811112222",
-            "room_id": ROOM_B,
-            "guardian_name": "Rashid Khan",
-            "guardian_phone": "+919876543210",
-            "temporary_password": role_credential("onboard"),
-        },
-    )
-    assert created.status_code == 201
+def _seed_resident_without_document(
+    path: Path,
+    *,
+    user_id: str,
+    enrolment_number: str,
+    full_name: str,
+    password: str,
+    course: str,
+    phone: str,
+    guardian_name: str,
+    guardian_phone: str,
+    qr_token: str,
+) -> None:
+    """Seed an active resident with no stored identity document."""
+    from app.shared.auth.security import hash_password
+
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA foreign_keys=ON;")
+        connection.execute(
+            """
+            INSERT INTO users (
+              id, role, username, full_name, password_hash, status, created_at, updated_at
+            ) VALUES (?, 'resident', ?, ?, ?, 'active', ?, ?)
+            """,
+            (user_id, enrolment_number, full_name, hash_password(password), CREATED, CREATED),
+        )
+        connection.execute(
+            """
+            INSERT INTO residents (
+              user_id, enrolment_number, course, room_id, phone, guardian_name,
+              guardian_phone, qr_token, presence, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'inside', ?, ?)
+            """,
+            (
+                user_id,
+                enrolment_number,
+                course,
+                ROOM_B,
+                phone,
+                guardian_name,
+                guardian_phone,
+                qr_token,
+                CREATED,
+                CREATED,
+            ),
+        )
+        # Override conftest's fixture auto-grant so this resident starts without a document.
+        connection.execute(
+            "DELETE FROM resident_identity_documents WHERE resident_user_id = ?",
+            (user_id,),
+        )
+        connection.execute(
+            """
+            UPDATE residents
+            SET identity_document_kind = NULL,
+                identity_document_note = NULL,
+                identity_document_original_name = NULL,
+                identity_document_content_type = NULL,
+                identity_document_uploaded_at = NULL,
+                identity_document_uploaded_by = NULL
+            WHERE user_id = ?
+            """,
+            (user_id,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
 
 
 def _staff(path: Path) -> None:
@@ -136,7 +186,18 @@ def test_resident_uploads_her_identity_document(
     with TestClient(app) as client:
         issue_rooms(database_path)
         _staff(database_path)
-        _office_resident(client)
+        _seed_resident_without_document(
+            database_path,
+            user_id="a1100000-0000-4000-8000-000000000010",
+            enrolment_number="24-GLLB-220",
+            full_name="Fatima Noor",
+            password=role_credential("onboard"),
+            course="B.A. LL.B. (Hons.)",
+            phone="+919811112222",
+            guardian_name="Rashid Khan",
+            guardian_phone="+919876543210",
+            qr_token="bsj:v1:fatima-no-doc",
+        )
         signed_in = _sign_in(client, "24-GLLB-220", role_credential("onboard"))
         token = signed_in["access_token"]
         resident_id = signed_in["user"]["id"]
@@ -308,24 +369,20 @@ def test_office_can_attach_the_identity_document(
     with TestClient(app) as client:
         issue_rooms(database_path)
         _staff(database_path)
-        provost = _sign_in(client, "provost.halima", role_credential("provost"))
-        created = client.post(
-            "/api/v1/admin/residents",
-            headers=_bearer(provost["access_token"]),
-            json={
-                "full_name": "Maryam Siddiqui",
-                "enrolment_number": "26-BA-001",
-                "course": "B.A.",
-                "phone": "+919811112222",
-                "room_id": ROOM_B,
-                "guardian_name": "Yusuf Siddiqui",
-                "guardian_phone": "+919800000001",
-                "temporary_password": role_credential("resident-temp"),
-            },
+        _seed_resident_without_document(
+            database_path,
+            user_id="a1100000-0000-4000-8000-000000000011",
+            enrolment_number="26-BA-001",
+            full_name="Maryam Siddiqui",
+            password=role_credential("resident-temp"),
+            course="B.A.",
+            phone="+919811112222",
+            guardian_name="Yusuf Siddiqui",
+            guardian_phone="+919800000001",
+            qr_token="bsj:v1:maryam-no-doc",
         )
-        assert created.status_code == 201
-        resident_id = created.json()["account"]["id"]
         resident = _sign_in(client, "26-BA-001", role_credential("resident-temp"))
+        resident_id = resident["user"]["id"]
         _assert_error(
             client.get("/api/v1/me/home", headers=_bearer(resident["access_token"])),
             403,

@@ -260,13 +260,13 @@ At most one active destination is the free-text choice.
 | Detail | Kept as | Required | Where it comes from | Rule |
 |---|---|---|---|---|
 | id | Identifier | Yes | System | Identifies this person. |
-| role | Choice | Yes | Provost for staff and office-created residents. System sets resident on self-onboard. | One of resident, gate, warden, provost. What the person may do comes from this role. The table is under Who can do what. |
-| username | Text | Yes | Provost for staff and office-created residents. Self-onboard uses the enrolment number. | Unique, ignoring capitals. |
-| full_name | Text | Yes | Provost on create, or the resident on self-onboard | The name people see. Fixed after create; the office cannot change it. |
-| password_hash | Protected value | Yes | System, from the password she chooses on self-onboard, or the temporary password the provost sets, using Argon2id | Never the password itself. |
+| role | Choice | Yes | Provost for staff. System sets resident on self-onboard. | One of resident, gate, warden, provost. What the person may do comes from this role. The table is under Who can do what. |
+| username | Text | Yes | Provost for staff. Self-onboard uses the enrolment number. | Unique, ignoring capitals. |
+| full_name | Text | Yes | Provost for staff, or the resident on self-onboard | The name people see. Fixed after create; the office cannot change it. |
+| password_hash | Protected value | Yes | System, from the password she chooses on self-onboard, or the temporary password the provost sets for a staff account, using Argon2id | Never the password itself. |
 | password_changed_at | Instant | Yes | System, when the account is created and when the password changes or is reset | When the password last changed. Not used to judge access tokens. |
 | token_version | Integer | Yes | System. Starts at 0. Increases by one when the password changes or is reset, and when the account is suspended | An access token whose `ver` claim does not match this value is refused. |
-| status | Choice | Yes | Self-onboard and office-created residents and staff start **active**. The provost may suspend or reinstate. | Active or suspended. |
+| status | Choice | Yes | Self-onboarded residents and staff start **active**. The provost may suspend or reinstate. | Active or suspended. |
 | created_at | Instant | Yes | System | When the account was created. |
 | updated_at | Instant | Yes | System | When the account last changed. |
 | last_login_at | Instant | Empty until the first sign-in | System, at each successful sign-in | When this person last signed in. |
@@ -275,11 +275,11 @@ A suspended person cannot sign in and cannot start a new exit. Suspension change
 
 ### Residents
 
-A resident profile exists only for a person whose role is resident. It uses that person's id. The enrolment number is the same as the username. Enrolment uniqueness is hall-wide (ignoring capitals), whether the row came from self-onboard or the office.
+A resident profile exists only for a person whose role is resident. It uses that person's id. The enrolment number is the same as the username. Enrolment uniqueness is hall-wide (ignoring capitals).
 
-The guardian is the parent or other guardian the hall can reach. Both the name and the phone are required. On self-onboard the resident types them. On office create the provost enters them from the hall's record. The provost can correct them later on either path.
+The guardian is the parent or other guardian the hall can reach. Both the name and the phone are required. On self-onboard the resident types them. The provost can correct them later.
 
-The resident's own phone is separate from the guardian phone. Self-onboard and office create require it. The resident supplies it on self-onboard; the provost supplies it on office create. It uses the same country-code form as the guardian phone. Late and return messages still go only to the guardian phone.
+The resident's own phone is separate from the guardian phone. Self-onboard requires it. The resident supplies it on self-onboard. It uses the same country-code form as the guardian phone. Late and return messages still go only to the guardian phone.
 
 | Detail | Kept as | Required | Where it comes from | Rule |
 |---|---|---|---|---|
@@ -287,12 +287,12 @@ The resident's own phone is separate from the guardian phone. Self-onboard and o
 | enrolment_number | Text | Yes | Self-onboard, or provost on create. Same value as the username. | Unique, ignoring capitals. Shown on the warden record, for example `24-GLLB-118`. Fixed after create; the office cannot change it. |
 | course | Text | Empty if not entered | Self-onboard (optional) or provost on create | For example `B.A. LL.B. (Hons.)`. Fixed after create; the office cannot change it. |
 | room_id | Identifier | Yes for an active resident. | Resident on self-onboard, or provost | The room the resident lives in. It must be active; its block is the resident's block. The provost may move her later. |
-| phone | Phone | Yes on self-onboard and office create. | Self-onboard, or provost | The resident's own number. Country code required. Not used for guardian late or return messages. The provost may correct or clear it later. |
-| guardian_name | Text | Yes | Self-onboard, or provost from the hall's record | The person the hall contacts about this resident. The provost may correct it later. |
-| guardian_phone | Phone | Yes | Self-onboard, or provost from that same record | Country code required. Late and return messages go to this number. The provost may correct it later. |
-| qr_token | Text | Yes when active. | System, when the account is created active (including self-onboard and office create), and again when a warden or the provost issues a new hall pass | The hall-pass code. Unique. |
+| phone | Phone | Yes on self-onboard. | Self-onboard | The resident's own number. Country code required. Not used for guardian late or return messages. The provost may correct or clear it later. |
+| guardian_name | Text | Yes | Self-onboard | The person the hall contacts about this resident. The provost may correct it later. |
+| guardian_phone | Phone | Yes | Self-onboard | Country code required. Late and return messages go to this number. The provost may correct it later. |
+| qr_token | Text | Yes when active. | System, when the account is created active on self-onboard, and again when a warden or the provost issues a new hall pass | The hall-pass code. Unique. |
 | presence | Choice | Yes | System. Starts as inside. Changes when a gate scan records an exit or a return. | Inside or outside. This is presence in the hall, not sign-in. |
-| identity_document_kind | Choice | Empty until a document is stored | The resident on signup, or a warden or the provost for an office-created resident | `aadhaar`, `student_id`, or `passport`. Empty means no document. |
+| identity_document_kind | Choice | Empty until a document is stored | The resident on signup, or a warden or the provost for a resident who has none on file | `aadhaar`, `student_id`, or `passport`. Empty means no document. |
 | identity_document_note | Text | Empty if she writes nothing | The same upload | At most 200 characters. A blank note is stored as empty. |
 | identity_document_original_name | Text | Empty until a document is stored | The file name she sent, with any path removed | Display only. At most 255 characters. |
 | identity_document_content_type | Choice | Empty until a document is stored | The file header, not the client's content type | `image/jpeg`, `image/png`, or `application/pdf`. |
@@ -303,7 +303,7 @@ The resident's own phone is separate from the guardian phone. Self-onboard and o
 
 The hall pass code stays the same from outing to outing. It changes only when a warden or the provost issues a new one. The resident phone returns that code on her hall pass only while the window of an outing she can use is open. A warden or the provost does that on the resident's record, for example after a lost phone or because someone else has seen the code. They do not type the new code. The system makes a new random code, puts it in place of the old one at that moment, and writes an audit log entry. The old code stops working immediately. The resident's phone shows the new code the next time it loads the pass.
 
-An identity document is required before a resident uses the hall phone, including a resident who was already on file when the column arrived and an office-created resident until the office uploads one. The metadata on the resident row is what lists read. The bytes live in their own table and are not joined into a list. A replacement writes the metadata and the bytes again. Deleting her account removes both.
+An identity document is required before a resident uses the hall phone, including a resident who was already on file when the column arrived and a resident with no document until one is uploaded for her. The metadata on the resident row is what lists read. The bytes live in their own table and are not joined into a list. A replacement writes the metadata and the bytes again. Deleting her account removes both.
 
 ### Resident identity documents
 

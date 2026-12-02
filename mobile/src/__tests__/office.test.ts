@@ -2,6 +2,7 @@ import { describe, expect, it } from "@jest/globals";
 
 import { decidesRequests } from "@/staff";
 
+import * as office from "@/office";
 import {
   AUDIT_CSV_HEADER,
   LATE_PLACEHOLDERS,
@@ -32,7 +33,6 @@ import {
   passwordBody,
   readAudit,
   readBlocks,
-  readCreatedResident,
   readHours,
   readNotices,
   readPage,
@@ -44,7 +44,6 @@ import {
   registerCsv,
   registerExportFileName,
   residentCatalog,
-  residentCreate,
   residentPatch,
   runsOffice,
   seasonLabel,
@@ -97,7 +96,6 @@ function draft(over: Partial<ResidentDraft> = {}): ResidentDraft {
     guardianName: RESIDENT.guardianName,
     guardianPhone: RESIDENT.guardianPhone,
     status: RESIDENT.status,
-    temporaryPassword: "Correct-Horse-1",
     ...over,
   };
 }
@@ -216,10 +214,6 @@ describe("hall office display", () => {
   });
 
   it("builds resident and staff writes without keeping a password on the account", () => {
-    const created = residentCreate(draft());
-    expect(created).toMatchObject({ temporary_password: "Correct-Horse-1", phone: "+919811112222" });
-    expect(created).not.toHaveProperty("password");
-    expect(residentCreate(draft({ phone: "9811112222" }))).toBe("Enter her phone with the country code");
     expect(residentPatch(RESIDENT, draft({ course: "", status: "suspended" }))).toEqual({
       status: "suspended",
     });
@@ -242,12 +236,6 @@ describe("hall office display", () => {
     });
     expect(account).toEqual(RESIDENT);
     expect(readResident({ ...accountBody(), qr_payload: "bsj:v1:secret" })).toBeNull();
-    const pass = readCreatedResident({
-      account: accountBody(),
-      hall_pass: { qr_payload: "bsj:v1:once", full_name: "Amina Khan", room_label: "B-204" },
-    });
-    expect(pass?.pass.qrPayload).toBe("bsj:v1:once");
-    expect(pass?.account).not.toHaveProperty("qrPayload");
     const member = staffCreate({
       fullName: "Imran Qureshi",
       username: "imran.qureshi",
@@ -277,6 +265,15 @@ describe("hall office display", () => {
     ).toEqual({ job_title: "Senior gatekeeper", status: "suspended" });
     expect(passwordBody("short")).toBe("Set a temporary password");
     expect(passwordBody("Correct-Horse-1")).toEqual({ temporary_password: "Correct-Horse-1" });
+  });
+
+  it("offers no way to create a resident: the office client has no create call", () => {
+    // The office cannot create student accounts, so no screen can call a
+    // create endpoint that no longer exists. Staff creation stays.
+    const exports = office as unknown as Record<string, unknown>;
+    expect(exports.residentCreate).toBeUndefined();
+    expect(exports.readCreatedResident).toBeUndefined();
+    expect(typeof exports.staffCreate).toBe("function");
   });
 
   it("reads blocks, texts, and the audit log, and checks the register CSV header", () => {

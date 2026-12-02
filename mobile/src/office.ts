@@ -348,13 +348,6 @@ export function readPass(value: unknown): IssuedPass | null {
   return qrPayload && fullName && roomLabel ? { qrPayload, fullName, roomLabel } : null;
 }
 
-export function readCreatedResident(value: unknown): { account: OfficeResident; pass: IssuedPass } | null {
-  const body = record(value);
-  const account = readResident(body?.account);
-  const pass = readPass(body?.hall_pass);
-  return account && pass ? { account, pass } : null;
-}
-
 export type OfficeStaff = {
   id: string;
   fullName: string;
@@ -400,50 +393,7 @@ export type ResidentDraft = {
   guardianName: string;
   guardianPhone: string;
   status: "active" | "suspended";
-  temporaryPassword: string;
 };
-
-export function residentCreate(draft: ResidentDraft): Json | string {
-  const phone = e164(draft.phone);
-  const guardianPhone = e164(draft.guardianPhone);
-  if (draft.fullName.trim().length < 1 || draft.fullName.trim().length > 120) {
-    return "Enter her name";
-  }
-  if (draft.enrolmentNumber.trim().length < 1 || draft.enrolmentNumber.trim().length > 40) {
-    return "Enter her enrolment number";
-  }
-  if (!draft.roomId) {
-    return "Choose a room";
-  }
-  if (!phone) {
-    return "Enter her phone with the country code";
-  }
-  if (draft.guardianName.trim().length < 1 || draft.guardianName.trim().length > 120) {
-    return "Enter the guardian's name";
-  }
-  if (!guardianPhone) {
-    return "Enter the guardian phone with the country code";
-  }
-  if (draft.course.trim().length > 120) {
-    return "Use 120 characters or fewer for the course";
-  }
-  if (!passwordRulesMet(draft.temporaryPassword) || draft.temporaryPassword.length > 200) {
-    return "Set a temporary password";
-  }
-  const body: Json = {
-    full_name: draft.fullName.trim(),
-    enrolment_number: draft.enrolmentNumber.trim(),
-    room_id: draft.roomId,
-    phone,
-    guardian_name: draft.guardianName.trim(),
-    guardian_phone: guardianPhone,
-    temporary_password: draft.temporaryPassword,
-  };
-  if (draft.course.trim()) {
-    body.course = draft.course.trim();
-  }
-  return body;
-}
 
 export function residentPatch(before: OfficeResident, draft: ResidentDraft): Json | string {
   const phone = draft.phone.trim() === "" ? null : e164(draft.phone);
