@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, StyleSheet, Text, View } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { Redirect, useLocalSearchParams } from "expo-router";
 
 import { HallButton } from "@/components/hall-button";
 import { ListError } from "@/components/list-state";
@@ -12,7 +12,7 @@ import { useKeyedButtonFeedback } from "@/button-feedback";
 import { pageQuery } from "@/list-page";
 import {
   RESET_CONFIRM,
-  canCreateStaffRole,
+  canCreateStaff,
   canEditStaff,
   canShowOfficePasswordReset,
   canSuspendAccounts,
@@ -39,6 +39,12 @@ const BLANK: StaffDraft = {
   temporaryPassword: "",
 };
 
+const ROLE_OPTIONS = [
+  { value: "gate", label: "Gate" },
+  { value: "warden", label: "Warden" },
+  { value: "provost", label: "Provost" },
+] as const;
+
 function fromAccount(account: OfficeStaff): StaffDraft {
   return {
     fullName: account.fullName,
@@ -63,18 +69,11 @@ export default function OfficeMember() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const cue = useKeyedButtonFeedback<"save" | "reset">();
   const showSuspend = canSuspendAccounts(actorRole);
-  const allowEdit = account === null || canEditStaff(actorRole, account.role);
+  const allowEdit = account === null ? canCreateStaff(actorRole) : canEditStaff(actorRole, account.role);
   const showReset =
     account !== null &&
     user !== null &&
     canShowOfficePasswordReset(actorRole, account.role, user.id, account.id);
-  const roleOptions = (
-    [
-      { value: "gate" as const, label: "Gate" },
-      { value: "warden" as const, label: "Warden" },
-      { value: "provost" as const, label: "Provost" },
-    ] as const
-  ).filter((option) => canCreateStaffRole(actorRole, option.value));
 
   const fill = (key: "fullName" | "username" | "jobTitle" | "temporaryPassword") => (value: string) => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -185,6 +184,10 @@ export default function OfficeMember() {
 
   const showAccountSkeleton = useDelayedLoading(Boolean(id) && account === null && loadError === null) && loadError === null;
 
+  if (!id && !canCreateStaff(actorRole)) {
+    return <Redirect href="/staff/office/staff" />;
+  }
+
   if (id && !account) {
     return (
       <OfficeFrame title="Staff">
@@ -214,7 +217,7 @@ export default function OfficeMember() {
         <ChoiceLine
           label="Role"
           value={draft.role}
-          options={[...roleOptions]}
+          options={[...ROLE_OPTIONS]}
           onChange={(value) => {
             if (value === "gate" || value === "warden" || value === "provost") {
               setDraft((current) => ({ ...current, role: value }));

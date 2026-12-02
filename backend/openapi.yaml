@@ -38,8 +38,7 @@ info:
     that form the resident phone and the guardian phone are Indian mobiles: `+91`
     followed by exactly 10 digits. The form selects the block and room and
     creates an active resident who can sign in immediately. A warden or the
-    provost may still create residents. A warden or the provost creates staff;
-    only the provost may create a provost.
+    provost may still create residents. Only the provost creates staff.
     A resident username is the enrolment number.
 
     A resident with no identity-document blob receives 403 `identity_document_required`
@@ -98,9 +97,10 @@ tags:
       best effort and never blocks the request that caused it.
   - name: Hall office
     description: >
-      Warden or provost for residents, staff, rooms, destinations, export, SMS log,
-      audit, and a resident's identity document. Hall settings and notification
-      templates stay with the provost. Gate staff cannot read the identity document.
+      Warden or provost for residents, staff listing and gate/warden edits, rooms,
+      destinations, export, SMS log, audit, and a resident's identity document.
+      Creating staff accounts, hall settings, and notification templates stay with
+      the provost. Gate staff cannot read the identity document.
 
 security:
   - bearerAuth: []
@@ -3860,10 +3860,9 @@ paths:
       operationId: admin_create_staff
       summary: Create a staff account
       description: |
-        Caller: warden or provost. Role is gate, warden, or provost. A warden cannot
-        create a provost. Only the provost can suspend or reinstate accounts. The
-        sample body leaves the temporary password out of this repository. The field
-        is required.
+        Caller: provost. Role is gate, warden, or provost. Only the provost can
+        suspend or reinstate accounts. The sample body leaves the temporary
+        password out of this repository. The field is required.
       requestBody:
         required: true
         content:

@@ -13,6 +13,7 @@ RESIDENT: frozenset[Role] = frozenset({"resident"})
 GATE: frozenset[Role] = frozenset({"gate", "warden", "provost"})
 REGISTER: frozenset[Role] = frozenset({"warden", "provost"})
 SETTINGS: frozenset[Role] = frozenset({"provost"})
+PROVOST: frozenset[Role] = frozenset({"provost"})
 
 
 def can_suspend(actor_role: str) -> bool:
@@ -21,7 +22,7 @@ def can_suspend(actor_role: str) -> bool:
 
 
 def can_act_on_target(actor_role: str, target_role: str) -> bool:
-    """A warden may not create or take over a provost."""
+    """A warden may not edit or take over a provost."""
     if actor_role == "provost":
         return True
     return target_role != "provost"

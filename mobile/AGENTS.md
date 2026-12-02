@@ -52,6 +52,17 @@ A build only receives updates if it was compiled with this Update config and tha
 
 Preview APKs are built with `--profile preview` and saved under `mobile/dist/` (gitignored) for hand-off. Keep **only the latest** APK there: delete any previous `*.apk` in `dist/` before downloading a new one. Do not rely on Expo’s hosted internal-distribution page for sharing; the local file is enough.
 
+### Crash reporting (Sentry)
+
+`@sentry/react-native` is wrapped behind `src/observability.ts` (never import `@sentry/react-native` elsewhere), configured via the `@sentry/react-native/expo` plugin in `app.json` and `metro.config.js`. When `EXPO_PUBLIC_SENTRY_DSN` is empty, reporting is off and the native module is not loaded (keeping Jest, Expo Go, and local dev quiet).
+
+For hosted EAS builds, configure EAS environment variables/secrets per environment (`preview`, `production`):
+- `EXPO_PUBLIC_SENTRY_DSN` (plaintext/sensitive EAS env)
+- `SENTRY_ORG` and `SENTRY_PROJECT` (plaintext EAS env)
+- `SENTRY_AUTH_TOKEN` (EAS secret, for source-map and debug-symbol upload during `eas build`)
+
+Because `version` stays `1.0.0` during dev (`runtimeVersion.policy` `appVersion`), cut a new `eas build` for `preview`/`testflight` before publishing any `eas update` on top of this change so existing `1.0.0` installs do not pull a JS bundle referencing a missing native module.
+
 ## Rules
 
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
