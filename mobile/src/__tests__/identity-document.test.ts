@@ -1,20 +1,38 @@
 import { describe, expect, it } from "@jest/globals";
 
-import { identityDocumentForm } from "@/identity-document";
+import {
+  IDENTITY_DOCUMENT_REQUIRED_CODE,
+  identityDocumentForm,
+  isIdentityDocumentRequired,
+} from "@/identity-document";
 
-const FILE = { uri: "file:///student-id.jpg", name: "student-id.jpg", type: "image/jpeg" };
+const file = { uri: "file:///student-id.jpg", name: "student-id.jpg", type: "image/jpeg" };
 
-describe("identityDocumentForm", () => {
-  it("sends the document, the kind, and the trimmed note", () => {
-    const form = identityDocumentForm(FILE, "student_id", "  Front  ");
-    expect(form.get("kind")).toBe("student_id");
-    expect(form.get("note")).toBe("Front");
-    expect(form.has("document")).toBe(true);
+describe("isIdentityDocumentRequired", () => {
+  it("names the hall's code for a resident with no identity document", () => {
+    expect(IDENTITY_DOCUMENT_REQUIRED_CODE).toBe("identity_document_required");
   });
 
-  it("leaves a blank note out", () => {
-    const form = identityDocumentForm(FILE, "student_id", "   ");
-    expect(form.has("note")).toBe(false);
+  it("matches only that code", () => {
+    expect(isIdentityDocumentRequired("identity_document_required")).toBe(true);
+    expect(isIdentityDocumentRequired(null)).toBe(false);
+    expect(isIdentityDocumentRequired("forbidden")).toBe(false);
+    expect(isIdentityDocumentRequired("")).toBe(false);
+  });
+});
+
+describe("identityDocumentForm", () => {
+  it("sends the document, the kind, and a trimmed note", () => {
+    const form = identityDocumentForm(file, "student_id", "  Front  ");
     expect(form.has("document")).toBe(true);
+    expect(form.get("kind")).toBe("student_id");
+    expect(form.get("note")).toBe("Front");
+  });
+
+  it("leaves the note out when it is blank", () => {
+    const form = identityDocumentForm(file, "student_id", "   ");
+    expect(form.has("document")).toBe(true);
+    expect(form.get("kind")).toBe("student_id");
+    expect(form.has("note")).toBe(false);
   });
 });

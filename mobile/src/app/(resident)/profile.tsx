@@ -1,11 +1,12 @@
 import { useCallback, useState } from "react";
-import { useFocusEffect, useNavigation } from "expo-router";
+import { router, useFocusEffect, useNavigation } from "expo-router";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { goBackOr } from "@/back";
 import { BackButton } from "@/components/back-button";
 import { HallButton } from "@/components/hall-button";
+import { IDENTITY_DOCUMENT_REQUIRED_MESSAGE, isIdentityDocumentRequired } from "@/identity-document";
 import { type ResidentHome, useSession } from "@/session";
 import { useHallColors } from "@/theme/colors";
 import { text } from "@/theme/text";
@@ -48,6 +49,7 @@ export default function ProfileScreen() {
   const { loadResidentHome } = useSession();
   const [home, setHome] = useState<ResidentHome | null>(null);
   const [failed, setFailed] = useState(false);
+  const [failureCode, setFailureCode] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useFocusEffect(
@@ -60,9 +62,11 @@ export default function ProfileScreen() {
         if (result.error !== null) {
           setHome(null);
           setFailed(true);
+          setFailureCode(result.code);
           return;
         }
         setFailed(false);
+        setFailureCode(null);
         setHome(result.home);
       });
       return () => {
@@ -70,6 +74,8 @@ export default function ProfileScreen() {
       };
     }, [attempt, loadResidentHome]),
   );
+
+  const needsIdentity = isIdentityDocumentRequired(failureCode);
 
   const back = () => goBackOr(navigation, "/settings");
   const place = [home?.roomLabel, home?.blockName].filter((part) => part && part.length > 0).join(", ");
@@ -85,9 +91,15 @@ export default function ProfileScreen() {
       <BackButton onPress={back} />
       <Text style={[text.hallName, styles.title, { color: colors.ink }]}>Profile</Text>
       {failed ? (
-        <Text accessibilityLiveRegion="polite" style={[text.body, { color: colors.inkSoft }]}>
-          Your profile could not be loaded
-        </Text>
+        needsIdentity ? (
+          <Text accessibilityLiveRegion="polite" style={[text.body, { color: colors.inkSoft }]}>
+            {IDENTITY_DOCUMENT_REQUIRED_MESSAGE}
+          </Text>
+        ) : (
+          <Text accessibilityLiveRegion="polite" style={[text.body, { color: colors.inkSoft }]}>
+            Your profile could not be loaded
+          </Text>
+        )
       ) : home ? (
         <View style={styles.lines}>
           <Text selectable style={[text.name, { color: colors.ink }]}>
@@ -113,7 +125,15 @@ export default function ProfileScreen() {
         <Text style={[text.body, { color: colors.inkSoft }]}>Loading your profile</Text>
       )}
       {failed ? (
-        <HallButton kind="text" label="Try again" onPress={() => setAttempt((value) => value + 1)} />
+        needsIdentity ? (
+          <HallButton
+            kind="primary"
+            label="Upload student ID"
+            onPress={() => router.push("/identity-document")}
+          />
+        ) : (
+          <HallButton kind="text" label="Try again" onPress={() => setAttempt((value) => value + 1)} />
+        )
       ) : null}
     </ScrollView>
   );
