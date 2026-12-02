@@ -325,6 +325,14 @@ paths:
         `enrolment_number`, `password`, `phone`, `block_id`, `room_id`,
         `guardian_name`, and `guardian_phone`. Optional: `course`.
 
+        The request is multipart. It carries the identity document with the
+        account: field `document` (JPEG, PNG, or PDF, at most 2 MiB), field
+        `kind` (always `student_id` at signup), and optional `note` of at most
+        200 characters. The account and the document are created together in
+        one transaction, so a refused document means no account exists, and a
+        refused account means no document is stored. There is no window where
+        an account exists without its required document.
+
         She chooses the block and room on this form from the seeded resident
         inventory returned by `GET /api/v1/auth/onboard/options`. The account can
         sign in immediately at `POST /api/v1/auth/login`; this call does not
@@ -342,17 +350,48 @@ paths:
       requestBody:
         required: true
         content:
-          application/json:
+          multipart/form-data:
             schema:
-              $ref: "#/components/schemas/ResidentOnboardRequest"
-            example:
-              full_name: Aisha Khan
-              enrolment_number: 24-GLLB-118
-              phone: "+919811112222"
-              block_id: 00000000-0000-4000-8000-0000000000b1
-              room_id: 00000000-0000-4000-8000-000000000204
-              guardian_name: Rashid Khan
-              guardian_phone: "+919876543210"
+              type: object
+              required: [full_name, enrolment_number, password, phone, block_id, room_id, guardian_name, guardian_phone, document, kind]
+              properties:
+                full_name:
+                  type: string
+                  maxLength: 120
+                enrolment_number:
+                  type: string
+                  maxLength: 40
+                password:
+                  type: string
+                  description: At least 10 characters, with an upper-case letter, a lower-case letter, a digit, and a symbol.
+                phone:
+                  type: string
+                  description: Indian mobile, `+91` and exactly 10 digits.
+                block_id:
+                  type: string
+                  format: uuid
+                room_id:
+                  type: string
+                  format: uuid
+                guardian_name:
+                  type: string
+                  maxLength: 120
+                guardian_phone:
+                  type: string
+                  description: Indian mobile, `+91` and exactly 10 digits.
+                course:
+                  type: string
+                  maxLength: 120
+                document:
+                  type: string
+                  format: binary
+                  description: JPEG, PNG, or PDF, at most 2 MiB. The type is taken from the file header.
+                kind:
+                  type: string
+                  enum: [student_id]
+                note:
+                  type: string
+                  maxLength: 200
       responses:
         "201":
           description: |
@@ -370,7 +409,9 @@ paths:
           description: |
             A field is missing or invalid. A taken enrolment, ignoring
             capitals, names `enrolment_number` and says that number is already
-            an account.
+            an account. A missing, empty, or truncated document, a `kind` other
+            than `student_id`, or a `note` longer than 200 characters is also
+            refused here, and then no account is created.
           content:
             application/json:
               schema:
@@ -381,6 +422,18 @@ paths:
                   message: That enrolment number is already an account.
                   details:
                     field: enrolment_number
+        "413":
+          description: The document is larger than 2 MiB. Code `payload_too_large`. No account is created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "415":
+          description: The document header is not JPEG, PNG, or PDF. Code `unsupported_media_type`. No account is created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "403":
           description: |
             Public signup is off. The message asks her to go to the hall office
@@ -876,7 +929,7 @@ paths:
         Caller: resident. Multipart field `document`, form field `kind`
         (`aadhaar`, `student_id`, or `passport`), and optional `note` of at most
         200 characters. This route stays open when she has no document yet, so
-        signup can finish. The hall reads the file header and ignores the
+        an office-created resident can store hers. The hall reads the file header and ignores the
         client's content type. JPEG starts `FF D8 FF`, PNG starts
         `89 50 4E 47 0D 0A 1A 0A`, and PDF starts `%PDF-`. Anything else is 415.
         Maximum size is 2 MiB; a larger file is 413. An empty or truncated file
@@ -4887,77 +4940,6 @@ components:
             Missing a class says "Include an uppercase letter, a lowercase
             letter, a number, and a symbol."
           pattern: "^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).+$"
-
-    ResidentOnboardRequest:
-      type: object
-      additionalProperties: false
-      required:
-        - full_name
-        - enrolment_number
-        - password
-        - phone
-        - block_id
-        - room_id
-        - guardian_name
-        - guardian_phone
-      properties:
-        full_name:
-          type: string
-          minLength: 1
-          maxLength: 120
-        enrolment_number:
-          type: string
-          minLength: 1
-          maxLength: 40
-          description: >
-            Roll / enrolment number. Becomes the username. Unique hall-wide,
-            ignoring capitals.
-        password:
-          type: string
-          minLength: 10
-          maxLength: 200
-          description: >
-            First password she chooses. Stored as Argon2id. Not returned. Sample
-            bodies in this repository omit the value; the field is required.
-            At least 10 characters, with one uppercase letter, one lowercase
-            letter, one number, and one symbol (a character that is not a letter
-            or number). Shorter than 10 says "Use at least 10 characters."
-            Missing a class says "Include an uppercase letter, a lowercase
-            letter, a number, and a symbol."
-          pattern: "^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).+$"
-        course:
-          type: string
-          maxLength: 120
-          description: Optional. For example B.A. LL.B. (Hons.).
-        phone:
-          type: string
-          description: >
-            The resident's own Indian mobile. +91 followed by exactly 10 digits.
-            Required on self-onboard. Not the guardian phone. Another country
-            or another length says "Use an Indian mobile: +91 and exactly 10 digits."
-          pattern: "^\\+91[0-9]{10}$"
-          example: "+919811112222"
-        block_id:
-          type: string
-          format: uuid
-          description: The block selected for self-onboard. The room must belong to it.
-        room_id:
-          type: string
-          format: uuid
-          description: The active room selected for self-onboard.
-        guardian_name:
-          type: string
-          minLength: 1
-          maxLength: 120
-          description: Parent or guardian the hall contacts.
-        guardian_phone:
-          type: string
-          description: >
-            Guardian Indian mobile. +91 followed by exactly 10 digits. Late and
-            return SMS go here. Another country or another length says
-            "Use an Indian mobile: +91 and exactly 10 digits."
-          pattern: "^\\+91[0-9]{10}$"
-          example: "+919876543210"
 
     ResidentOnboardResponse:
       type: object

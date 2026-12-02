@@ -24,7 +24,9 @@ import {
 } from "@/biometrics";
 import { pageQuery } from "@/list-page";
 import { errorMessage, hallFailure, hallFetch, type HallFailure } from "@/hall-http";
+import type { IdentityFile } from "@/identity-document";
 import { transportMessage, UNREACHABLE_MESSAGE } from "@/network-state";
+import { onboardFormData } from "@/onboard-form";
 import { isRecord } from "@/json";
 import { forgetAllScopedListCaches } from "@/list-cache";
 import { forgetOfficeSettings } from "@/office-settings-cache";
@@ -130,7 +132,7 @@ type SessionValue = {
   disableBiometricSignIn: () => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: (password: string) => Promise<string | null>;
-  onboard: (body: OnboardBody) => Promise<string | null>;
+  onboard: (body: OnboardBody, file: IdentityFile, note: string) => Promise<string | null>;
   checkEnrolment: (enrolmentNumber: string) => Promise<string | null>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<string | null>;
   loadResidentHome: () => Promise<ResidentHomeResult>;
@@ -334,26 +336,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await refreshBiometricState();
   }, [refreshBiometricState]);
 
-  const onboard = useCallback(async (body: OnboardBody) => {
-    const payload: Record<string, string> = {
-      full_name: body.full_name.trim(),
-      enrolment_number: body.enrolment_number.trim(),
-      password: body.password,
-      phone: body.phone.trim(),
-      block_id: body.block_id,
-      room_id: body.room_id,
-      guardian_name: body.guardian_name.trim(),
-      guardian_phone: body.guardian_phone.trim(),
-    };
-    const course = body.course?.trim();
-    if (course) {
-      payload.course = course;
-    }
+  const onboard = useCallback(async (body: OnboardBody, file: IdentityFile, note: string) => {
     try {
       const response = await hallFetch("/api/v1/auth/onboard", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: onboardFormData(body, file, note),
       });
       if (response.status === 201) {
         return null;

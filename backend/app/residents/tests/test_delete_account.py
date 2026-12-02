@@ -143,7 +143,7 @@ def test_resident_without_identity_document_can_delete(
         issue_rooms(database_path)
         created = client.post(
             "/api/v1/auth/onboard",
-            json={
+            data={
                 "full_name": "No Document Yet",
                 "enrolment_number": "24-GLLB-901",
                 "password": role_credential("onboard-delete"),
@@ -153,15 +153,52 @@ def test_resident_without_identity_document_can_delete(
                 "room_id": "d4400000-0000-4000-8000-000000000204",
                 "guardian_name": "Guardian",
                 "guardian_phone": "+919876543210",
+                "kind": "student_id",
+            },
+            files={
+                "document": (
+                    "student-id.jpg",
+                    b"\xff\xd8\xff\xe0student-id",
+                    "application/octet-stream",
+                )
             },
         )
         assert created.status_code == 201
+        connection = sqlite3.connect(database_path)
+        try:
+            connection.execute("PRAGMA foreign_keys=ON;")
+            user_id = connection.execute(
+                "SELECT id FROM users WHERE username = '24-GLLB-901'"
+            ).fetchone()[0]
+            connection.execute(
+                "DELETE FROM resident_identity_documents WHERE resident_user_id = ?",
+                (user_id,),
+            )
+            connection.execute(
+                """
+                UPDATE residents
+                SET identity_document_kind = NULL,
+                    identity_document_note = NULL,
+                    identity_document_original_name = NULL,
+                    identity_document_content_type = NULL,
+                    identity_document_uploaded_at = NULL,
+                    identity_document_uploaded_by = NULL
+                WHERE user_id = ?
+                """,
+                (user_id,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
         signed_in = client.post(
             "/api/v1/auth/login",
             json=_login_body("24-GLLB-901", role_credential("onboard-delete")),
         )
         assert signed_in.status_code == 200
         token = signed_in.json()["access_token"]
+        blocked = client.get("/api/v1/me/home", headers=bearer(token))
+        assert blocked.status_code == 403
+        assert blocked.json()["error"]["code"] == "identity_document_required"
         deleted = client.post(
             "/api/v1/me/account/delete",
             json=_delete_body(role_credential("onboard-delete")),

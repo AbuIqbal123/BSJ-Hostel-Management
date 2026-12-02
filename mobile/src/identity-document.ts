@@ -13,11 +13,27 @@ export function identityKindLabel(kind: string): string {
   return IDENTITY_KINDS.find((item) => item.id === kind)?.label ?? kind;
 }
 
-type IdentityFile = {
+export type IdentityFile = {
   uri: string;
   name: string;
   type: string;
 };
+
+/** The document part of a multipart request: the file, its kind, and the note. */
+export function identityDocumentForm(
+  file: IdentityFile,
+  kind: IdentityKind,
+  note: string,
+): FormData {
+  const form = new FormData();
+  form.append("document", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+  form.append("kind", kind);
+  const trimmed = note.trim();
+  if (trimmed.length > 0) {
+    form.append("note", trimmed);
+  }
+  return form;
+}
 
 /** Upload before the session is stored, so Home does not open without the file. */
 export async function uploadOwnIdentityDocument(
@@ -26,13 +42,7 @@ export async function uploadOwnIdentityDocument(
   kind: IdentityKind,
   note: string,
 ): Promise<string | null> {
-  const form = new FormData();
-  form.append("document", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
-  form.append("kind", kind);
-  const trimmed = note.trim();
-  if (trimmed.length > 0) {
-    form.append("note", trimmed);
-  }
+  const form = identityDocumentForm(file, kind, note);
   try {
     const response = await hallFetch("/api/v1/me/identity-document", {
       method: "POST",

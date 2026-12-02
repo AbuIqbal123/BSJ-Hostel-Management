@@ -67,19 +67,21 @@ def _upload(
     )
 
 
-def _onboard(client: TestClient) -> None:
+def _office_resident(client: TestClient) -> None:
+    """The hall office creates a resident, who starts with no identity document."""
+    provost = _sign_in(client, "provost.halima", role_credential("provost"))
     created = client.post(
-        "/api/v1/auth/onboard",
+        "/api/v1/admin/residents",
+        headers=_bearer(provost["access_token"]),
         json={
             "full_name": "Fatima Noor",
             "enrolment_number": "24-GLLB-220",
-            "password": role_credential("onboard"),
             "course": "B.A. LL.B. (Hons.)",
             "phone": "+919811112222",
-            "block_id": BLOCK_B,
             "room_id": ROOM_B,
             "guardian_name": "Rashid Khan",
             "guardian_phone": "+919876543210",
+            "temporary_password": role_credential("onboard"),
         },
     )
     assert created.status_code == 201
@@ -123,7 +125,7 @@ def _assert_error(response, status: int, code: str, message: str | None = None) 
         assert body["detail"] == message
 
 
-def test_onboard_requires_an_identity_document(
+def test_resident_uploads_her_identity_document(
     database_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     expected = json.loads(ARTIFACT.read_text(encoding="utf-8"))
@@ -134,7 +136,7 @@ def test_onboard_requires_an_identity_document(
     with TestClient(app) as client:
         issue_rooms(database_path)
         _staff(database_path)
-        _onboard(client)
+        _office_resident(client)
         signed_in = _sign_in(client, "24-GLLB-220", role_credential("onboard"))
         token = signed_in["access_token"]
         resident_id = signed_in["user"]["id"]

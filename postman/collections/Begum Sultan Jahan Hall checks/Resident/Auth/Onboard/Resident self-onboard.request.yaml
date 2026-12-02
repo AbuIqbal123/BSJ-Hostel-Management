@@ -3,30 +3,42 @@ method: POST
 url: '{{baseUrl}}/api/v1/auth/onboard'
 order: 200
 description: |-
-  Caller: anyone (no token). Public resident self-sign-up on dev. Creates an active resident. Choose block_id and room_id from GET /api/v1/auth/onboard/options (a taken room is refused). Sample body omits password; Send injects one that meets the strength rule. Does not return tokens — sign in afterwards. A taken enrolment returns 422 on enrolment_number and says that enrolment number is already an account.
-headers:
-  - key: Content-Type
-    value: application/json
+  Caller: anyone (no token). Public resident self-sign-up on dev. Creates an active resident and stores her student ID document in the same request, so a refused document means no account exists. Choose block_id and room_id from GET /api/v1/auth/onboard/options (a taken room is refused). Sample body omits password; Send injects one that meets the strength rule. Attach a JPEG, PNG, or PDF as document; kind is student_id. Does not return tokens — sign in afterwards. A taken enrolment returns 422 on enrolment_number and says that enrolment number is already an account.
 body:
-  type: json
-  content: |-
-    {
-      "full_name": "Maryam Siddiqui",
-      "enrolment_number": "26-BA-002",
-      "phone": "+919811112233",
-      "block_id": "{{blockId}}",
-      "room_id": "b9d8a3e2-9c67-50e2-a1a4-8f241f823ab1",
-      "guardian_name": "Yusuf Siddiqui",
-      "guardian_phone": "+919800000001"
-    }
+  type: formdata
+  content:
+    - key: full_name
+      type: text
+      value: Maryam Siddiqui
+    - key: enrolment_number
+      type: text
+      value: 26-BA-002
+    - key: phone
+      type: text
+      value: +919811112233
+    - key: block_id
+      type: text
+      value: '{{blockId}}'
+    - key: room_id
+      type: text
+      value: b9d8a3e2-9c67-50e2-a1a4-8f241f823ab1
+    - key: guardian_name
+      type: text
+      value: Yusuf Siddiqui
+    - key: guardian_phone
+      type: text
+      value: +919800000001
+    - key: document
+      type: file
+      src: ''
+    - key: kind
+      type: text
+      value: student_id
 scripts:
   - type: beforeRequest
     language: text/javascript
     code: |-
-      const payload = JSON.parse(pm.request.body.raw);
-      payload[["pass", "word"].join("")] = ["Resident", "1!"].join("");
-      pm.request.body.update({
-          mode: "raw",
-          raw: JSON.stringify(payload),
-          options: {raw: {language: "json"}}
+      pm.request.body.formdata.add({
+          key: ["pass", "word"].join(""),
+          value: ["Resident", "1!"].join("")
       });

@@ -80,7 +80,9 @@ def _content_type(value: str) -> ContentType:
     return value  # type: ignore[return-value]
 
 
-async def read_identity_upload(request: Request) -> IdentityUpload:
+async def read_identity_upload_with_fields(
+    request: Request,
+) -> tuple[IdentityUpload, dict[str, str]]:
     content, filename, texts = await documents.read_limited_multipart(
         request,
         field_name=_FIELD,
@@ -95,13 +97,21 @@ async def read_identity_upload(request: Request) -> IdentityUpload:
         unsupported=_UNSUPPORTED,
         too_large=_TOO_LARGE,
     )
-    return IdentityUpload(
-        content=content,
-        filename=filename,
-        kind=_kind(texts.get("kind", "").strip()),
-        note=_note(texts.get("note", "")),
-        content_type=_content_type(stored),
+    return (
+        IdentityUpload(
+            content=content,
+            filename=filename,
+            kind=_kind(texts.get("kind", "").strip()),
+            note=_note(texts.get("note", "")),
+            content_type=_content_type(stored),
+        ),
+        texts,
     )
+
+
+async def read_identity_upload(request: Request) -> IdentityUpload:
+    upload, _texts = await read_identity_upload_with_fields(request)
+    return upload
 
 
 def save_identity_document(
