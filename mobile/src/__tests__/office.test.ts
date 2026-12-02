@@ -20,7 +20,6 @@ import {
   hoursPatch,
   noticesPatch,
   canCreateStaff,
-  canCreateStaffRole,
   canEditStaff,
   canResetPassword,
   canShowOfficePasswordReset,
@@ -430,10 +429,6 @@ describe("hall office display", () => {
     expect(canCreateStaff("provost")).toBe(true);
     expect(canCreateStaff("warden")).toBe(false);
     expect(canCreateStaff("gate")).toBe(false);
-    expect(canCreateStaffRole("provost", "provost")).toBe(true);
-    expect(canCreateStaffRole("warden", "provost")).toBe(false);
-    expect(canCreateStaffRole("warden", "gate")).toBe(false);
-    expect(canCreateStaffRole("warden", "warden")).toBe(false);
     expect(canResetPassword("provost", "provost")).toBe(false);
     expect(canResetPassword("provost", "warden")).toBe(true);
     expect(canResetPassword("provost", "resident")).toBe(true);

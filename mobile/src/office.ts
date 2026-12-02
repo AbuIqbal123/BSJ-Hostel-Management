@@ -67,13 +67,6 @@ export function canCreateStaff(actorRole: string): boolean {
   return actorRole === "provost";
 }
 
-export function canCreateStaffRole(actorRole: string, targetRole: string): boolean {
-  return (
-    canCreateStaff(actorRole) &&
-    (targetRole === "gate" || targetRole === "warden" || targetRole === "provost")
-  );
-}
-
 export function canResetPassword(actorRole: string, targetRole: string): boolean {
   return (
     actorRole === "provost" &&

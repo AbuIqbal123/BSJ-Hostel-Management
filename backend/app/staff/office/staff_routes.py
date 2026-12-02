@@ -24,7 +24,7 @@ from app.staff.office.records import (
     list_staff_accounts,
     load_staff_account,
 )
-from app.staff.office.routes import OfficeDep, SettingsDep
+from app.staff.office.routes import OfficeDep, ProvostDep
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Hall office"])
 
@@ -44,7 +44,7 @@ def admin_list_staff(
 @router.post("/staff", response_model=StaffAccount, status_code=201)
 def admin_create_staff(
     body: StaffCreate,
-    account: SettingsDep,
+    account: ProvostDep,
     connection: ConnectionDep,
 ) -> StaffAccount:
     full_name = body.full_name.strip()

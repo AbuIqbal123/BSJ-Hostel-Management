@@ -5657,7 +5657,7 @@ Body: [ErrorResponse](#schema-errorresponse).
 
 ## <a id="tag-hall-office"></a>Hall office
 
-Warden or provost for residents, staff, rooms, destinations, export, SMS log, audit, and a resident's identity document. Hall settings and notification templates stay with the provost. Gate staff cannot read the identity document.
+Warden or provost for residents, staff listing and gate/warden edits, rooms, destinations, export, SMS log, audit, and a resident's identity document. Creating staff accounts, hall settings, and notification templates stay with the provost. Gate staff cannot read the identity document.
 
 | Method | Path | Purpose | Who |
 |---|---|---|---|
