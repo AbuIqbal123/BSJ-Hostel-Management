@@ -49,6 +49,53 @@ def _skip_fixture_guest_identity() -> bool:
     return False
 
 
+# Every SQL statement the hall runs through a test connection, in order.
+# PRAGMA statements are connection setup, not hall queries, so they are left
+# out. The fixture identity grant uses the raw connection, so it is left out
+# too. A budget test resets this log just before the request it measures,
+# then reads what the request ran. The log is how an endpoint proves it does
+# not run one query per row, load a whole table to filter it in Python, or
+# read without a LIMIT.
+_QUERY_LOG: list[str] = []
+
+
+def _record_query(sql: object) -> None:
+    if not isinstance(sql, str):
+        return
+    if sql.strip().lower().startswith("pragma"):
+        return
+    _QUERY_LOG.append(sql)
+
+
+class QueryLog:
+    """The SQL a request ran, for a query-budget check.
+
+    A test resets the log just before the call it measures, then reads the
+    statements the call ran. ``count`` is the number of round trips the call
+    made; ``statements`` is the SQL itself, for asserting a filter or a LIMIT
+    is in the query rather than in Python.
+    """
+
+    def reset(self) -> None:
+        del _QUERY_LOG[:]
+
+    @property
+    def count(self) -> int:
+        return len(_QUERY_LOG)
+
+    @property
+    def statements(self) -> list[str]:
+        return list(_QUERY_LOG)
+
+
+@pytest.fixture
+def query_log() -> Iterator[QueryLog]:
+    log = QueryLog()
+    log.reset()
+    yield log
+    log.reset()
+
+
 class _FixtureConnection:
     """Test connections grant an identity document after a fixture resident insert.
 
@@ -73,11 +120,13 @@ class _FixtureConnection:
         return self._inner.__exit__(exc_type, exc, tb)
 
     def execute(self, sql, parameters=(), /):
+        _record_query(sql)
         cursor = self._inner.execute(sql, parameters)
         self._grant_after_insert(sql, [parameters] if parameters else [])
         return cursor
 
     def executemany(self, sql, seq_of_parameters, /):
+        _record_query(sql)
         rows = list(seq_of_parameters)
         cursor = self._inner.executemany(sql, rows)
         self._grant_after_insert(sql, rows)

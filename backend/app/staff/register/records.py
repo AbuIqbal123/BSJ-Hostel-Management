@@ -101,111 +101,95 @@ def register_state(presence: str, grace_ends_at: str | None, now_text: str) -> R
     return "outside"
 
 
+_SUMMARY_SQL = """
+SELECT
+  blocks.id AS block_id,
+  blocks.code,
+  blocks.name,
+  COALESCE(presence.inside_count, 0) AS inside_count,
+  COALESCE(presence.outside_count, 0) AS outside_count,
+  COALESCE(presence.late_count, 0) AS late_count,
+  COALESCE(pending_permissions.pending_permission_count, 0) AS pending_permission_count,
+  COALESCE(guests.guests_in_hall_count, 0) AS guests_in_hall_count,
+  COALESCE(guests.guests_should_have_left_count, 0) AS guests_should_have_left_count,
+  COALESCE(pending_stays.pending_guest_stay_count, 0) AS pending_guest_stay_count
+FROM blocks
+LEFT JOIN (
+  SELECT
+    rooms.block_id AS block_id,
+    SUM(CASE WHEN residents.presence != 'outside' THEN 1 ELSE 0 END) AS inside_count,
+    SUM(CASE WHEN residents.presence = 'outside'
+             AND (open_outing.grace_ends_at IS NULL OR open_outing.grace_ends_at >= ?)
+             THEN 1 ELSE 0 END) AS outside_count,
+    SUM(CASE WHEN residents.presence = 'outside'
+             AND open_outing.grace_ends_at IS NOT NULL
+             AND open_outing.grace_ends_at < ?
+             THEN 1 ELSE 0 END) AS late_count
+  FROM residents
+  JOIN users ON users.id = residents.user_id
+  JOIN rooms ON rooms.id = residents.room_id
+  LEFT JOIN outings AS open_outing
+    ON open_outing.resident_id = residents.user_id
+   AND open_outing.status = 'outside'
+  WHERE (users.status = 'active' OR residents.presence = 'outside')
+  GROUP BY rooms.block_id
+) AS presence ON presence.block_id = blocks.id
+LEFT JOIN (
+  SELECT rooms.block_id AS block_id, COUNT(*) AS pending_permission_count
+  FROM permissions
+  JOIN residents ON residents.user_id = permissions.resident_id
+  JOIN users ON users.id = residents.user_id
+  JOIN rooms ON rooms.id = residents.room_id
+  WHERE permissions.status = 'pending'
+    AND users.status = 'active'
+  GROUP BY rooms.block_id
+) AS pending_permissions ON pending_permissions.block_id = blocks.id
+LEFT JOIN (
+  SELECT
+    rooms.block_id AS block_id,
+    COUNT(*) AS guests_in_hall_count,
+    SUM(CASE WHEN guest_stays.guest_end_date < ? THEN 1 ELSE 0 END)
+      AS guests_should_have_left_count
+  FROM guest_stays
+  JOIN residents ON residents.user_id = guest_stays.host_resident_id
+  JOIN rooms ON rooms.id = residents.room_id
+  WHERE guest_stays.status = 'approved'
+    AND guest_stays.arrived_at IS NOT NULL
+    AND guest_stays.departed_at IS NULL
+  GROUP BY rooms.block_id
+) AS guests ON guests.block_id = blocks.id
+LEFT JOIN (
+  SELECT rooms.block_id AS block_id, COUNT(*) AS pending_guest_stay_count
+  FROM guest_stays
+  JOIN residents ON residents.user_id = guest_stays.host_resident_id
+  JOIN rooms ON rooms.id = residents.room_id
+  WHERE guest_stays.status = 'pending'
+    AND guest_stays.guest_identity_uploaded_at IS NOT NULL
+  GROUP BY rooms.block_id
+) AS pending_stays ON pending_stays.block_id = blocks.id
+ORDER BY blocks.code COLLATE NOCASE, blocks.id
+"""
+
+
 def load_summary(connection: sqlite3.Connection) -> RegisterSummary:
     now_text = _now_text()
     today = clock.hall_local_date(clock.utc_now())
-    blocks = connection.execute(
-        """
-        SELECT id AS block_id, code, name
-        FROM blocks
-        ORDER BY code COLLATE NOCASE, id
-        """
-    ).fetchall()
-    block_counts: list[BlockRegisterCounts] = []
-    for block in blocks:
-        presence_rows = connection.execute(
-            """
-            SELECT
-              residents.presence,
-              open_outing.grace_ends_at
-            FROM residents
-            JOIN users ON users.id = residents.user_id
-            JOIN rooms ON rooms.id = residents.room_id
-            LEFT JOIN outings AS open_outing
-              ON open_outing.resident_id = residents.user_id
-             AND open_outing.status = 'outside'
-            WHERE (users.status = 'active' OR residents.presence = 'outside')
-              AND rooms.block_id = ?
-            """,
-            (block["block_id"],),
-        ).fetchall()
-        inside_count = 0
-        outside_count = 0
-        late_count = 0
-        for row in presence_rows:
-            state = register_state(row["presence"], row["grace_ends_at"], now_text)
-            if state == "inside":
-                inside_count += 1
-            elif state == "outside":
-                outside_count += 1
-            else:
-                late_count += 1
-        pending_permission_count = connection.execute(
-            """
-            SELECT COUNT(*)
-            FROM permissions
-            JOIN residents ON residents.user_id = permissions.resident_id
-            JOIN users ON users.id = residents.user_id
-            JOIN rooms ON rooms.id = residents.room_id
-            WHERE permissions.status = 'pending'
-              AND users.status = 'active'
-              AND rooms.block_id = ?
-            """,
-            (block["block_id"],),
-        ).fetchone()[0]
-        guests_in_hall_count = connection.execute(
-            """
-            SELECT COUNT(*)
-            FROM guest_stays
-            JOIN residents ON residents.user_id = guest_stays.host_resident_id
-            JOIN rooms ON rooms.id = residents.room_id
-            WHERE guest_stays.status = 'approved'
-              AND guest_stays.arrived_at IS NOT NULL
-              AND guest_stays.departed_at IS NULL
-              AND rooms.block_id = ?
-            """,
-            (block["block_id"],),
-        ).fetchone()[0]
-        guests_should_have_left_count = connection.execute(
-            """
-            SELECT COUNT(*)
-            FROM guest_stays
-            JOIN residents ON residents.user_id = guest_stays.host_resident_id
-            JOIN rooms ON rooms.id = residents.room_id
-            WHERE guest_stays.status = 'approved'
-              AND guest_stays.arrived_at IS NOT NULL
-              AND guest_stays.departed_at IS NULL
-              AND guest_stays.guest_end_date < ?
-              AND rooms.block_id = ?
-            """,
-            (today, block["block_id"]),
-        ).fetchone()[0]
-        pending_guest_stay_count = connection.execute(
-            """
-            SELECT COUNT(*)
-            FROM guest_stays
-            JOIN residents ON residents.user_id = guest_stays.host_resident_id
-            JOIN rooms ON rooms.id = residents.room_id
-            WHERE guest_stays.status = 'pending'
-              AND guest_stays.guest_identity_uploaded_at IS NOT NULL
-              AND rooms.block_id = ?
-            """,
-            (block["block_id"],),
-        ).fetchone()[0]
-        block_counts.append(
-            BlockRegisterCounts(
-                block_id=block["block_id"],
-                code=block["code"],
-                name=block["name"],
-                inside_count=inside_count,
-                outside_count=outside_count,
-                late_count=late_count,
-                pending_permission_count=pending_permission_count,
-                guests_in_hall_count=guests_in_hall_count,
-                guests_should_have_left_count=guests_should_have_left_count,
-                pending_guest_stay_count=pending_guest_stay_count,
-            )
+    rows = connection.execute(_SUMMARY_SQL, (now_text, now_text, today)).fetchall()
+    block_counts = [
+        BlockRegisterCounts(
+            block_id=row["block_id"],
+            code=row["code"],
+            name=row["name"],
+            inside_count=row["inside_count"],
+            outside_count=row["outside_count"],
+            late_count=row["late_count"],
+            pending_permission_count=row["pending_permission_count"],
+            guests_in_hall_count=row["guests_in_hall_count"],
+            guests_should_have_left_count=row["guests_should_have_left_count"],
+            pending_guest_stay_count=row["pending_guest_stay_count"],
         )
+        for row in rows
+    ]
     return RegisterSummary(
         inside_count=sum(block.inside_count for block in block_counts),
         outside_count=sum(block.outside_count for block in block_counts),
@@ -490,10 +474,10 @@ def list_late_returns(
         params.append(last_day)
     from_where = f"""
         FROM outings
-        JOIN users ON users.id = outings.resident_id
-        JOIN residents ON residents.user_id = outings.resident_id
-        JOIN rooms ON rooms.id = residents.room_id
-        JOIN blocks ON blocks.id = rooms.block_id
+        CROSS JOIN users ON users.id = outings.resident_id
+        CROSS JOIN residents ON residents.user_id = outings.resident_id
+        CROSS JOIN rooms ON rooms.id = residents.room_id
+        CROSS JOIN blocks ON blocks.id = rooms.block_id
         WHERE {' AND '.join(filters)}
     """
     total = connection.execute(f"SELECT COUNT(*) AS n {from_where}", params).fetchone()["n"]

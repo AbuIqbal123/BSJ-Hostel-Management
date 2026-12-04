@@ -266,11 +266,20 @@ class GuestStayHistoryLine:
 
 
 def guest_stay_history_lines(
-    connection: sqlite3.Connection, resident_id: str
+    connection: sqlite3.Connection,
+    resident_id: str,
+    *,
+    where: str = "",
+    params: tuple = (),
+    limit: int | None = None,
 ) -> list[GuestStayHistoryLine]:
-    """Decision notices that stay on her History tab."""
-    rows = connection.execute(
-        """
+    """Decision notices that stay on her History tab.
+
+    `where` and `params` are the caller's hall-day and cursor filter on the
+    stay's guest_start_date and guest_end_date, built for this query's
+    table; `limit` bounds the rows to one page plus one.
+    """
+    sql = """
         SELECT
           notes.id,
           notes.record_id,
@@ -298,10 +307,15 @@ def guest_stay_history_lines(
             'guest_stay_roommate_decided',
             'guest_stay_roommate_recorded'
           )
-        ORDER BY notes.created_at, notes.id
-        """,
-        (resident_id,),
-    ).fetchall()
+    """
+    all_params: list = [resident_id, *params]
+    if where:
+        sql += f" AND ({where})"
+    sql += " ORDER BY guest_stays.guest_end_date DESC, notes.id DESC"
+    if limit is not None:
+        sql += " LIMIT ?"
+        all_params.append(limit)
+    rows = connection.execute(sql, all_params).fetchall()
     return [
         GuestStayHistoryLine(
             id=row["id"],

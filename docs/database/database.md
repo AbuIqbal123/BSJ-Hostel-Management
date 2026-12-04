@@ -814,6 +814,7 @@ Besides the unique indexes that enforce one username, one open outside outing, a
 | audit_log_occurred_at | audit_log (occurred_at) | Provost audit log newest first. |
 | sessions_user_id | sessions (user_id) | Sign-out and password change revoke every live session for that person. |
 | guardian_messages_outing_id | guardian_messages (outing_id) | Register resident record looks up the late notice for the open outing. |
+| guardian_messages_resident_notice_year | guardian_messages (resident_id, notice_type, year_key) | Register resident record looks up the third-late notice for the resident this year. |
 | resident_notifications_resident_created | resident_notifications (resident_id, created_at) | A resident's inbox, newest first, and her unread count. |
 | permissions_created_at | permissions (created_at) | Date-range reads across every resident: the staff inbox window and the permission queue's created_at range. |
 | guest_stays_created_at | guest_stays (created_at) | The staff inbox window and date-range guest-stay reads. |

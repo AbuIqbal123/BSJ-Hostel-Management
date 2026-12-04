@@ -163,21 +163,28 @@ def test_turso_request_uses_the_configured_timeout(monkeypatch: pytest.MonkeyPat
     from app.shared.db import _install_turso_timeout
     from turso_serverless.session import ProtocolError
 
-    seen: dict[str, float] = {}
+    seen: dict[str, object] = {"created": 0, "closed": False}
 
     class _Response:
+        status = 200
+        will_close = True
+
         def read(self) -> bytes:
             return b"{}"
 
-        def __enter__(self) -> _Response:
-            return self
+    class _Connection:
+        def __init__(self, host: str, port: int | None, timeout: float) -> None:
+            seen["timeout"] = timeout
+            seen["created"] = int(seen["created"]) + 1
 
-        def __exit__(self, *_args: object) -> bool:
-            return False
+        def request(self, method: str, target: str, body: bytes, headers: dict) -> None:
+            return None
 
-    def urlopen(request: object, timeout: float | None = None) -> _Response:
-        seen["timeout"] = timeout or 0
-        return _Response()
+        def getresponse(self) -> _Response:
+            return _Response()
+
+        def close(self) -> None:
+            seen["closed"] = True
 
     class _Session:
         def __init__(self) -> None:
@@ -193,20 +200,24 @@ def test_turso_request_uses_the_configured_timeout(monkeypatch: pytest.MonkeyPat
         def _post(self, path: str, body: dict) -> bytes:
             raise AssertionError(path)
 
-    class _Connection:
+    class _Holder:
         def __init__(self) -> None:
             self._session = _Session()
 
-    monkeypatch.setattr("app.shared.db.urllib.request.urlopen", urlopen)
-    connection = _Connection()
+    monkeypatch.setattr("app.shared.db.http.client.HTTPSConnection", _Connection)
+    connection = _Holder()
     _install_turso_timeout(connection, 5)
     assert connection._session._post("/v2/pipeline", {"requests": []}) == b"{}"
     assert seen["timeout"] == 5
+    assert seen["created"] == 1
 
-    def timed_out(request: object, timeout: float | None = None) -> _Response:
-        raise TimeoutError("timed out")
+    class _TimedOutConnection(_Connection):
+        def request(self, method: str, target: str, body: bytes, headers: dict) -> None:
+            raise TimeoutError("timed out")
 
-    monkeypatch.setattr("app.shared.db.urllib.request.urlopen", timed_out)
+    monkeypatch.setattr("app.shared.db.http.client.HTTPSConnection", _TimedOutConnection)
     with pytest.raises(ProtocolError):
         connection._session._post("/v2/pipeline", {})
     assert connection._session.resets == 1
+    assert seen["closed"] is True
+    assert seen["created"] == 2

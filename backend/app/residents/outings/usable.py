@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-from app.residents.outings.records import qr_window
+from app.residents.outings.records import load_open_outing_rows, qr_window
 from app.shared import clock
 
 ORDINARY_LEAD = timedelta(minutes=30)
@@ -108,11 +108,32 @@ def _permission(row: sqlite3.Row, now: datetime, lead_minutes: int) -> UsableOut
     )
 
 
+def load_approved_permission_rows(
+    connection: sqlite3.Connection, resident_id: str
+) -> list[sqlite3.Row]:
+    """Approved permissions for one resident, in one query.
+
+    The home screen derives its usable outing from these rows instead of
+    reading them apart from its open outings.
+    """
+    return connection.execute(
+        """
+        SELECT id, type, short_place, departure_at, expected_return_at
+        FROM permissions
+        WHERE resident_id = ? AND status = 'approved'
+        """,
+        (resident_id,),
+    ).fetchall()
+
+
 def find_usable_outing(
     connection: sqlite3.Connection,
     resident_id: str,
     now: datetime,
     permission_lead_minutes: int,
+    *,
+    outing_rows: list[sqlite3.Row] | None = None,
+    permission_rows: list[sqlite3.Row] | None = None,
 ) -> UsableOuting | None:
     """The outing she can use now, else the next one coming, else None.
 
@@ -122,28 +143,24 @@ def find_usable_outing(
     """
     today = clock.hall_local_date(now)
     found: list[UsableOuting] = []
-    for row in connection.execute(
-        """
-        SELECT id, permission_id, type, place, starts_at, expected_return_at,
-               exited_at, hall_date, status
-        FROM outings
-        WHERE resident_id = ? AND status IN ('planned', 'outside')
-          AND (status = 'outside' OR type = 'ordinary')
-        """,
-        (resident_id,),
-    ):
+    open_rows = (
+        outing_rows
+        if outing_rows is not None
+        else load_open_outing_rows(connection, resident_id)
+    )
+    for row in open_rows:
+        if row["status"] != "outside" and row["type"] != "ordinary":
+            continue
         if row["status"] == "outside":
             found.append(_outside(row, now))
         elif (plan := _ordinary(row, now, today)) is not None:
             found.append(plan)
-    for row in connection.execute(
-        """
-        SELECT id, type, short_place, departure_at, expected_return_at
-        FROM permissions
-        WHERE resident_id = ? AND status = 'approved'
-        """,
-        (resident_id,),
-    ):
+    approved = (
+        permission_rows
+        if permission_rows is not None
+        else load_approved_permission_rows(connection, resident_id)
+    )
+    for row in approved:
         if (permission := _permission(row, now, permission_lead_minutes)) is not None:
             found.append(permission)
     open_now = sorted((item for item in found if item.is_open), key=lambda item: item.sort_key)

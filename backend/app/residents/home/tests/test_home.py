@@ -315,6 +315,60 @@ def store_open_day(path: Path) -> None:
         connection.close()
 
 
+def store_planned_outings(path: Path) -> None:
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA foreign_keys=ON;")
+        insert_outing(
+            connection,
+            "e7700000-0000-4000-8000-000000000014",
+            RESIDENT_ID,
+            "planned",
+            "Maulana Azad Library",
+            destination_id=LIBRARY,
+            starts_at="2026-09-30T13:20:00Z",
+            expected_return_at="2026-09-30T14:00:00Z",
+            grace_ends_at="2026-09-30T14:30:00Z",
+            created_at="2026-09-30T12:00:00Z",
+        )
+        insert_outing(
+            connection,
+            "e7700000-0000-4000-8000-000000000012",
+            RESIDENT_ID,
+            "planned",
+            "Women's College",
+            starts_at="2026-10-01T02:00:00Z",
+            expected_return_at="2026-10-01T08:00:00Z",
+            grace_ends_at="2026-10-01T08:30:00Z",
+            created_at="2026-09-30T12:00:00Z",
+        )
+        insert_outing(
+            connection,
+            "e7700000-0000-4000-8000-000000000013",
+            RESIDENT_ID,
+            "planned",
+            "Shamshad Market",
+            starts_at="2026-10-02T05:00:00Z",
+            expected_return_at="2026-10-02T10:30:00Z",
+            grace_ends_at="2026-10-02T11:00:00Z",
+            created_at="2026-09-30T12:00:00Z",
+        )
+        insert_outing(
+            connection,
+            "e7700000-0000-4000-8000-000000000015",
+            RESIDENT_ID,
+            "planned",
+            "Passed plan",
+            starts_at="2026-09-30T08:00:00Z",
+            expected_return_at="2026-09-30T11:00:00Z",
+            grace_ends_at="2026-09-30T11:30:00Z",
+            created_at="2026-09-30T07:00:00Z",
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
 def sign_in(client: TestClient, username: str, password: str) -> str:
     response = client.post(
         "/api/v1/auth/login",
@@ -400,57 +454,7 @@ def test_resident_home(database_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         assert audit == ["auth.login", "auth.login"]
         assert stored == ("outside", "2026-09-30T08:00:00Z", "outside")
 
-        connection = sqlite3.connect(database_path)
-        try:
-            connection.execute("PRAGMA foreign_keys=ON;")
-            insert_outing(
-                connection,
-                "e7700000-0000-4000-8000-000000000014",
-                RESIDENT_ID,
-                "planned",
-                "Maulana Azad Library",
-                destination_id=LIBRARY,
-                starts_at="2026-09-30T13:20:00Z",
-                expected_return_at="2026-09-30T14:00:00Z",
-                grace_ends_at="2026-09-30T14:30:00Z",
-                created_at="2026-09-30T12:00:00Z",
-            )
-            insert_outing(
-                connection,
-                "e7700000-0000-4000-8000-000000000012",
-                RESIDENT_ID,
-                "planned",
-                "Women's College",
-                starts_at="2026-10-01T02:00:00Z",
-                expected_return_at="2026-10-01T08:00:00Z",
-                grace_ends_at="2026-10-01T08:30:00Z",
-                created_at="2026-09-30T12:00:00Z",
-            )
-            insert_outing(
-                connection,
-                "e7700000-0000-4000-8000-000000000013",
-                RESIDENT_ID,
-                "planned",
-                "Shamshad Market",
-                starts_at="2026-10-02T05:00:00Z",
-                expected_return_at="2026-10-02T10:30:00Z",
-                grace_ends_at="2026-10-02T11:00:00Z",
-                created_at="2026-09-30T12:00:00Z",
-            )
-            insert_outing(
-                connection,
-                "e7700000-0000-4000-8000-000000000015",
-                RESIDENT_ID,
-                "planned",
-                "Passed plan",
-                starts_at="2026-09-30T08:00:00Z",
-                expected_return_at="2026-09-30T11:00:00Z",
-                grace_ends_at="2026-09-30T11:30:00Z",
-                created_at="2026-09-30T07:00:00Z",
-            )
-            connection.commit()
-        finally:
-            connection.close()
+        store_planned_outings(database_path)
         listed = client.get("/api/v1/me/home", headers=headers)
         assert listed.status_code == 200
         assert listed.json()["upcoming_outings"] == [
@@ -476,3 +480,83 @@ def test_resident_home(database_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
                 "can_modify": True,
             },
         ]
+
+
+class _CountingConnection:
+    """Counts execute() calls so a home load can prove it reads once."""
+
+    def __init__(self, inner: sqlite3.Connection) -> None:
+        self._inner = inner
+        self.executes = 0
+
+    def execute(self, sql, parameters=()):
+        self.executes += 1
+        return self._inner.execute(sql, parameters)
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
+def test_home_open_outings_are_read_once(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.shared import clock
+    from app.shared.db import hall_settings
+    from app.shared.migrate import migrate
+    from app.residents.home.records import hall_pass_outing_type
+    from app.residents.outings.records import (
+        load_current_outing,
+        load_open_outing_rows,
+        load_upcoming_outings,
+        ordinary_window_is_open,
+    )
+    from app.residents.outings.usable import load_approved_permission_rows
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    migrate()
+    issue_people(database_path)
+    store_open_day(database_path)
+    store_planned_outings(database_path)
+
+    now = FrozenClock().utc_now()
+    inner = sqlite3.connect(database_path)
+    try:
+        inner.row_factory = sqlite3.Row
+        counting = _CountingConnection(inner)
+        rows = load_open_outing_rows(counting, RESIDENT_ID)
+        assert counting.executes == 1
+        assert {row["id"] for row in rows} == {
+            OPEN_OUTING,
+            "e7700000-0000-4000-8000-000000000014",
+            "e7700000-0000-4000-8000-000000000012",
+            "e7700000-0000-4000-8000-000000000013",
+            "e7700000-0000-4000-8000-000000000015",
+        }
+        approved = load_approved_permission_rows(counting, RESIDENT_ID)
+        assert [row["id"] for row in approved] == [
+            "f8800000-0000-4000-8000-000000000020"
+        ]
+        settings = hall_settings(counting)
+        assert ordinary_window_is_open(counting, RESIDENT_ID, now, rows=rows) is True
+        assert (
+            hall_pass_outing_type(
+                counting,
+                RESIDENT_ID,
+                now,
+                settings=settings,
+                outing_rows=rows,
+                permission_rows=approved,
+            )
+            == "ordinary"
+        )
+        current = load_current_outing(counting, RESIDENT_ID, now, rows=rows)
+        assert current is not None and current.id == OPEN_OUTING
+        upcoming = load_upcoming_outings(counting, RESIDENT_ID, now, rows=rows)
+        assert [outing.id for outing in upcoming] == [
+            "e7700000-0000-4000-8000-000000000014",
+            "e7700000-0000-4000-8000-000000000012",
+            "e7700000-0000-4000-8000-000000000013",
+        ]
+        assert [outing.can_modify for outing in upcoming] == [False, True, True]
+    finally:
+        inner.close()
