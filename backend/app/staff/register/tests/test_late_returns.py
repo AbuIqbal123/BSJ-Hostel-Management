@@ -19,6 +19,7 @@ from app.staff.register.tests.test_permission_queue import (
     AISHA_ID,
     BLOCK_A,
     BLOCK_B,
+    CREATED,
     ZARA_ID,
     FrozenClock,
     auth,
@@ -113,3 +114,165 @@ def test_late_returns_record(database_path: Path, monkeypatch: pytest.MonkeyPatc
 
     ARTIFACT.write_text(json.dumps(expected, indent=2) + "\n", encoding="utf-8")
     assert json.loads(ARTIFACT.read_text(encoding="utf-8")) == expected
+
+
+class _RecordingConnection:
+    """Records the SQL and params of each execute, so a plan can be read back."""
+
+    def __init__(self, inner: sqlite3.Connection) -> None:
+        self._inner = inner
+        self.calls: list[tuple[str, tuple]] = []
+
+    def execute(self, sql, parameters=()):
+        self.calls.append((sql, tuple(parameters)))
+        return self._inner.execute(sql, parameters)
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
+def test_late_returns_drives_from_outings(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The late-returns rows come from outings, not a residents scan.
+
+    With a hall-scale outings table the old join drove from residents and
+    looked up each resident's outings. Pinning the join order to outings
+    first reads the currently-late rows by the grace index.
+    """
+    from app.shared import clock
+    from app.shared.auth.security import hash_password
+    from app.shared.migrate import migrate
+    from app.staff.register.records import list_late_returns
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    migrate()
+    issue_people(database_path)
+    store_outings(database_path)
+    connection = sqlite3.connect(database_path)
+    try:
+        connection.execute("PRAGMA foreign_keys=ON;")
+        bulk_room = "d4400000-0000-4000-8000-000000000099"
+        connection.execute(
+            """
+            INSERT INTO rooms (id, block_id, number, label, bed_count, is_active)
+            VALUES (?, ?, '301', 'B-301', 500, 1)
+            """,
+            (bulk_room, BLOCK_B),
+        )
+        # Two hundred more residents, twenty-five cancelled outings each,
+        # so the outings table is hall-scale and the rows are spread across
+        # residents instead of piled on one. The cancelled outings are never
+        # late, so the late-returns rows are unchanged. One shared password
+        # hash keeps the seed fast; these residents never sign in.
+        password = hash_password(role_credential("resident"))
+        users = [
+            (
+                f"b3000000-0000-4000-8000-{number:012d}",
+                f"24-BULK-{number:03d}",
+                f"Bulk Resident {number}",
+                password,
+            )
+            for number in range(200)
+        ]
+        connection.executemany(
+            """
+            INSERT INTO users (
+              id, role, username, full_name, password_hash, status, created_at, updated_at
+            ) VALUES (?, 'resident', ?, ?, ?, 'active', ?, ?)
+            """,
+            [(uid, name, full, pw, CREATED, CREATED) for uid, name, full, pw in users],
+        )
+        connection.executemany(
+            """
+            INSERT INTO residents (
+              user_id, enrolment_number, course, room_id, guardian_name, guardian_phone,
+              qr_token, presence, created_at, updated_at
+            ) VALUES (?, ?, 'B.A.', ?, 'Guardian', '+919876543210',
+              ?, 'inside', ?, ?)
+            """,
+            [
+                (
+                    uid,
+                    name,
+                    bulk_room,
+                    f"bsj:v1:bulk-{number}",
+                    CREATED,
+                    CREATED,
+                )
+                for number, (uid, name, _full, _pw) in enumerate(users)
+            ],
+        )
+        connection.executemany(
+            """
+            INSERT INTO outings (
+              id, resident_id, type, status, place,
+              expected_return_at, grace_ends_at, created_at, updated_at,
+              cancelled_at, hall_date
+            ) VALUES (?, ?, 'ordinary', 'cancelled', 'Market',
+              ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    f"0a700000-0000-4000-8000-{(1000 + number * 25 + which):012d}",
+                    uid,
+                    f"2026-01-{(number * 25 + which) % 28 + 1:02d}T12:00:00Z",
+                    f"2026-01-{(number * 25 + which) % 28 + 1:02d}T12:30:00Z",
+                    f"2026-01-{(number * 25 + which) % 28 + 1:02d}T08:00:00Z",
+                    f"2026-01-{(number * 25 + which) % 28 + 1:02d}T11:00:00Z",
+                    f"2026-01-{(number * 25 + which) % 28 + 1:02d}T09:00:00Z",
+                    f"2026-01-{(number * 25 + which) % 28 + 1:02d}",
+                )
+                for number, (uid, _name, _full, _pw) in enumerate(users)
+                for which in range(25)
+            ],
+        )
+        connection.commit()
+        # The planner only picks the users-driven plan it is fixing once it
+        # has statistics, as a live database does. Without them the small
+        # table heuristics hide the problem.
+        connection.execute("ANALYZE")
+    finally:
+        connection.close()
+
+    inner = sqlite3.connect(database_path)
+    try:
+        inner.row_factory = sqlite3.Row
+        recording = _RecordingConnection(inner)
+        page = list_late_returns(
+            recording,
+            source=None,
+            state=None,
+            first_day=None,
+            last_day=None,
+            limit=50,
+            offset=0,
+        )
+        assert page.total == 2
+        assert [item.id for item in page.items] == [OUT_LATE_NOW, OUT_LATE_PAST]
+
+        def plan_for(state: str | None) -> str:
+            list_late_returns(
+                recording,
+                source=None,
+                state=state,
+                first_day=None,
+                last_day=None,
+                limit=50,
+                offset=0,
+            )
+            sql, params = [
+                (sql, params)
+                for sql, params in recording.calls
+                if "ORDER BY" in sql
+            ][-1]
+            plan = inner.execute("EXPLAIN QUERY PLAN " + sql, params).fetchall()
+            return " ".join(row[3] for row in plan)
+
+        for state in (None, "now", "past"):
+            details = plan_for(state)
+            assert "SCAN users" not in details, details
+            assert "SCAN residents" not in details, details
+        assert "USING INDEX outings_grace_ends_at" in plan_for("now")
+    finally:
+        inner.close()

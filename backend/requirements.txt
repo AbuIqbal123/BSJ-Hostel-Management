@@ -1,4 +1,10 @@
 fastapi==0.142.2
+# Pinned: FastAPI 0.142.2 telemetry calls opentelemetry._logs.get_logger()
+# with 4 arguments. opentelemetry-api 1.46.0 changed get_logger() to take
+# only 1 positional argument, so an unpinned install breaks every HTTP
+# request through the app (TypeError in fastapi/telemetry/_asgi.py).
+# 1.45.2 is the version verified working with this FastAPI.
+opentelemetry-api==1.45.2
 python-multipart==0.0.32
 uvicorn[standard]==0.54.0
 pydantic==2.13.5

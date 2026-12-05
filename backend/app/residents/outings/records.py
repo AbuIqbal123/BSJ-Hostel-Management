@@ -155,6 +155,7 @@ SELECT
   outings.exited_at,
   outings.returned_at,
   outings.created_at,
+  outings.hall_date,
   exit_staff.full_name AS exit_recorded_by_name,
   return_staff.full_name AS return_recorded_by_name
 FROM outings
@@ -163,24 +164,36 @@ LEFT JOIN users AS return_staff ON return_staff.id = outings.return_recorded_by
 """
 
 
+def load_open_outing_rows(
+    connection: sqlite3.Connection, resident_id: str
+) -> list[sqlite3.Row]:
+    """Planned and outside outings for one resident, in one query.
+
+    The home screen derives its ordinary window, its current outing, and
+    its upcoming plans from these rows instead of reading them apart.
+    """
+    return connection.execute(
+        OUTING_SELECT
+        + """
+        WHERE outings.resident_id = ?
+          AND outings.status IN ('planned', 'outside')
+        """,
+        (resident_id,),
+    ).fetchall()
+
+
 def ordinary_window_is_open(
     connection: sqlite3.Connection,
     resident_id: str,
     now: datetime,
     *,
     except_outing_id: str | None = None,
+    rows: list[sqlite3.Row] | None = None,
 ) -> bool:
-    rows = connection.execute(
-        """
-        SELECT id, type, status, starts_at, expected_return_at, exited_at, hall_date
-        FROM outings
-        WHERE resident_id = ?
-          AND type = 'ordinary'
-          AND status IN ('planned', 'outside')
-        """,
-        (resident_id,),
-    ).fetchall()
-    for row in rows:
+    open_rows = rows if rows is not None else load_open_outing_rows(connection, resident_id)
+    for row in open_rows:
+        if row["type"] != "ordinary":
+            continue
         if except_outing_id is not None and row["id"] == except_outing_id:
             continue
         visible, _, _ = qr_window(
@@ -246,28 +259,31 @@ def return_is_taken(
 
 
 def load_current_outing(
-    connection: sqlite3.Connection, resident_id: str, moment: datetime
+    connection: sqlite3.Connection,
+    resident_id: str,
+    moment: datetime,
+    *,
+    rows: list[sqlite3.Row] | None = None,
 ) -> OutingBody | None:
     """The outing she is outside on, or the soonest plan for today."""
     today = clock.hall_local_date(moment)
-    row = connection.execute(
-        OUTING_SELECT
-        + """
-        WHERE outings.resident_id = ?
-          AND (
-            outings.status = 'outside'
-            OR (outings.status = 'planned' AND outings.hall_date = ?)
-          )
-        ORDER BY CASE outings.status WHEN 'outside' THEN 0 ELSE 1 END,
-                 outings.expected_return_at,
-                 outings.id
-        LIMIT 1
-        """,
-        (resident_id, today),
-    ).fetchone()
-    if row is None:
+    open_rows = rows if rows is not None else load_open_outing_rows(connection, resident_id)
+    current = [
+        row
+        for row in open_rows
+        if row["status"] == "outside"
+        or (row["status"] == "planned" and row["hall_date"] == today)
+    ]
+    current.sort(
+        key=lambda row: (
+            0 if row["status"] == "outside" else 1,
+            row["expected_return_at"],
+            row["id"],
+        )
+    )
+    if not current:
         return None
-    return outing_from_row(row)
+    return outing_from_row(current[0])
 
 
 def list_upcoming_page(
@@ -297,7 +313,11 @@ def list_upcoming_page(
 
 
 def load_upcoming_outings(
-    connection: sqlite3.Connection, resident_id: str, now: datetime
+    connection: sqlite3.Connection,
+    resident_id: str,
+    now: datetime,
+    *,
+    rows: list[sqlite3.Row] | None = None,
 ) -> list[UpcomingOuting]:
     """Planned ordinary outings whose expected return is still ahead.
 
@@ -305,18 +325,15 @@ def load_upcoming_outings(
     left off. A plan inside its show window stays, with can_modify false.
     """
     now_text = clock.format_instant(now)
-    rows = connection.execute(
-        """
-        SELECT id, type, status, place, starts_at, expected_return_at, exited_at
-        FROM outings
-        WHERE resident_id = ?
-          AND type = 'ordinary'
-          AND status = 'planned'
-          AND expected_return_at > ?
-        ORDER BY COALESCE(starts_at, expected_return_at), id
-        """,
-        (resident_id, now_text),
-    ).fetchall()
+    open_rows = rows if rows is not None else load_open_outing_rows(connection, resident_id)
+    planned = [
+        row
+        for row in open_rows
+        if row["type"] == "ordinary"
+        and row["status"] == "planned"
+        and row["expected_return_at"] > now_text
+    ]
+    planned.sort(key=lambda row: (row["starts_at"] or row["expected_return_at"], row["id"]))
     return [
         UpcomingOuting(
             id=row["id"],
@@ -332,7 +349,7 @@ def load_upcoming_outings(
                 now=now,
             ),
         )
-        for row in rows
+        for row in planned
     ]
 
 

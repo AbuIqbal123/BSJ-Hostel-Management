@@ -940,3 +940,90 @@ def test_guardian_notice_names_a_third_late(
         assert third.status_code == 200
         assert third.json()["state"] == "late"
         assert third.json()["guardian_notice"] == "sent"
+
+
+def test_guardian_notice_third_late_uses_its_index(database_path: Path) -> None:
+    """The third-late lookup in guardian_notice_for reads by its index."""
+    from app.shared.migrate import migrate
+
+    migrate()
+    connection = sqlite3.connect(database_path)
+    try:
+        index = connection.execute(
+            """
+            SELECT 1 FROM sqlite_master
+            WHERE type = 'index' AND name = 'guardian_messages_resident_notice_year'
+            """
+        ).fetchone()
+        assert index is not None
+        plan = connection.execute(
+            """
+            EXPLAIN QUERY PLAN
+            SELECT status
+            FROM guardian_messages
+            WHERE resident_id = ? AND notice_type = 'third_late' AND year_key = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """,
+            ("b22de000-0000-4000-8000-000000000002", "2026-07-01"),
+        ).fetchall()
+        assert any(
+            "USING INDEX guardian_messages_resident_notice_year" in row[3]
+            for row in plan
+        )
+    finally:
+        connection.close()
+
+
+class _CountingConnection:
+    """Counts execute() calls so a summary can prove it reads in one query."""
+
+    def __init__(self, inner: sqlite3.Connection) -> None:
+        self._inner = inner
+        self.executes = 0
+
+    def execute(self, sql, parameters=()):
+        self.executes += 1
+        return self._inner.execute(sql, parameters)
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
+def test_register_summary_is_one_query(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.shared import clock
+    from app.shared.migrate import migrate
+    from app.staff.register.records import load_summary
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    migrate()
+    issue_staff(database_path)
+    issue_residents(database_path)
+    store_register_day(database_path)
+
+    inner = sqlite3.connect(database_path)
+    try:
+        inner.row_factory = sqlite3.Row
+        counting = _CountingConnection(inner)
+        summary = load_summary(counting)
+    finally:
+        inner.close()
+
+    expected = expected_artifact()["summary"]
+    got = summary.model_dump()
+    assert got["notifications_unread"] is False
+    assert got["notifications_unread_count"] == 0
+    for key in (
+        "inside_count",
+        "outside_count",
+        "late_count",
+        "pending_permission_count",
+        "guests_in_hall_count",
+        "guests_should_have_left_count",
+        "pending_guest_stay_count",
+        "blocks",
+    ):
+        assert got[key] == expected[key], key
+    assert counting.executes == 1

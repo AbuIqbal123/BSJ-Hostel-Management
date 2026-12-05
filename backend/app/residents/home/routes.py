@@ -14,17 +14,16 @@ from app.shared.auth.roles import RESIDENT, require_roles
 from app.shared.auth.routes import Account, ConnectionDep
 from app.shared.db import hall_settings
 from app.shared.inbox import decode_cursor, encode_cursor
-from app.residents.outings.records import OutingBody, UpcomingOuting, expire_passed_plans, load_current_outing, load_upcoming_outings, ordinary_window_is_open
+from app.residents.outings.records import OutingBody, UpcomingOuting, expire_passed_plans, load_current_outing, load_open_outing_rows, load_upcoming_outings, ordinary_window_is_open
+from app.residents.outings.usable import load_approved_permission_rows
 from app.residents.permissions.records import PermissionBody, expire_passed_permissions
 from app.residents.home.records import (
     HistoryEvent,
     HistoryItem,
     HistoryKind,
     active_permission,
-    covers_hall_day,
     hall_pass_outing_type,
     history_items,
-    overlaps_range,
     recent_history,
 )
 
@@ -111,6 +110,8 @@ def resident_home(account: ResidentDep, connection: ConnectionDep) -> ResidentHo
         "SELECT COUNT(*) FROM resident_notifications WHERE resident_id = ? AND read_at IS NULL",
         (account.id,),
     ).fetchone()[0]
+    open_rows = load_open_outing_rows(connection, account.id)
+    approved_rows = load_approved_permission_rows(connection, account.id)
     return ResidentHome(
         resident=HomeResident(
             full_name=account.full_name,
@@ -127,7 +128,7 @@ def resident_home(account: ResidentDep, connection: ConnectionDep) -> ResidentHo
             home_going_returns=int(counts["home_going_returns"]),
             guest_stays=int(counts["guest_stays"]),
         ),
-        ordinary_outing_active=ordinary_window_is_open(connection, account.id, now),
+        ordinary_outing_active=ordinary_window_is_open(connection, account.id, now, rows=open_rows),
         ordinary_hours=OrdinaryHours(
             summer_outing_start=str(settings["summer_outing_start"]),
             summer_outing_end=str(settings["summer_outing_end"]),
@@ -136,9 +137,16 @@ def resident_home(account: ResidentDep, connection: ConnectionDep) -> ResidentHo
             summer_season_start=str(settings["summer_season_start"]),
             winter_season_start=str(settings["winter_season_start"]),
         ),
-        hall_pass_outing_type=hall_pass_outing_type(connection, account.id, now),
-        current_outing=load_current_outing(connection, account.id, now),
-        upcoming_outings=load_upcoming_outings(connection, account.id, now),
+        hall_pass_outing_type=hall_pass_outing_type(
+            connection,
+            account.id,
+            now,
+            settings=settings,
+            outing_rows=open_rows,
+            permission_rows=approved_rows,
+        ),
+        current_outing=load_current_outing(connection, account.id, now, rows=open_rows),
+        upcoming_outings=load_upcoming_outings(connection, account.id, now, rows=open_rows),
         active_permission=active_permission(connection, account.id),
         recent_history=recent_history(connection, account.id),
         notifications_unread=unread > 0,
@@ -165,24 +173,13 @@ def resident_history(
         account.id,
         now_text=clock.format_instant(now),
         today=today,
+        kind=kind,
+        on=on,
+        from_day=from_day,
+        to_day=to_day,
+        after=decode_cursor(cursor) if cursor else None,
+        limit=limit,
     )
-    if kind is not None and kind != "all":
-        items = [item for item in items if item.kind == kind]
-    if on is not None:
-        items = [
-            item
-            for item in items
-            if covers_hall_day(item.started_at, item.ended_at, on)
-        ]
-    if from_day is not None or to_day is not None:
-        items = [
-            item
-            for item in items
-            if overlaps_range(item.started_at, item.ended_at, from_day, to_day)
-        ]
-    if cursor:
-        after = decode_cursor(cursor)
-        items = [item for item in items if (item.ended_at, item.id) < after]
     page_items = items[:limit]
     next_cursor = (
         encode_cursor(page_items[-1].ended_at, page_items[-1].id)

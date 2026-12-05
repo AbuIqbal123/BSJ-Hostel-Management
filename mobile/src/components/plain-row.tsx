@@ -1,5 +1,5 @@
 import { type ReactNode } from "react";
-import { Feather } from "@expo/vector-icons";
+import Feather from "@expo/vector-icons/Feather";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 
 import { requestsPlaceOnOwnLine } from "@/row-layout";

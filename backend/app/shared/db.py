@@ -7,14 +7,13 @@ commit there cannot change the status line.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import sqlite3
-import urllib.error
-import urllib.request
 from collections.abc import Iterator
-from http.client import HTTPException
 from typing import Any
+from urllib.parse import urlparse
 
 import turso_serverless
 from turso_serverless.session import ProtocolError
@@ -64,24 +63,69 @@ def _connect_turso(settings: Settings) -> Any:
 
 
 def _install_turso_timeout(connection: Any, seconds: float) -> None:
-    """The Turso client posts with urlopen and does not take a timeout."""
+    """The Turso client posts with urlopen and does not take a timeout.
+
+    The replacement keeps one connection per session, so the statements of
+    one request share a single TLS handshake instead of paying one per
+    statement. The connection is dropped on any error and when the server
+    closes it, and a failed request is never retried: the caller sees the
+    same ProtocolError the urlopen version raised. One session belongs to
+    one request, so the connection is never shared across threads.
+    """
     session = getattr(connection, "_session", None)
     if session is None or not hasattr(session, "_post"):
         return
+    state: dict[str, Any] = {"connection": None, "base_url": None}
+
+    def _close() -> None:
+        conn = state["connection"]
+        state["connection"] = None
+        state["base_url"] = None
+        if conn is not None:
+            conn.close()
+
+    def _connection_for() -> http.client.HTTPConnection:
+        if state["connection"] is None or state["base_url"] != session._base_url:
+            _close()
+            parsed = urlparse(session._base_url)
+            host = parsed.hostname or ""
+            if parsed.scheme == "https":
+                state["connection"] = http.client.HTTPSConnection(
+                    host, parsed.port, timeout=seconds
+                )
+            else:
+                state["connection"] = http.client.HTTPConnection(
+                    host, parsed.port, timeout=seconds
+                )
+            state["base_url"] = session._base_url
+        return state["connection"]
 
     def _post(path: str, body: dict) -> bytes:
         url = f"{session._base_url}{path}"
         data = json.dumps(body, allow_nan=False).encode("utf-8")
-        request = urllib.request.Request(url, data=data, headers=session._headers(), method="POST")
+        target = urlparse(url).path or "/"
+        conn = _connection_for()
         try:
-            with urllib.request.urlopen(request, timeout=seconds) as response:
-                return response.read()
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8", errors="replace")
+            conn.request("POST", target, body=data, headers=session._headers())
+        except (http.client.HTTPException, OSError, TimeoutError) as exc:
+            _close()
+            session._reset_stream()
+            raise ProtocolError(f"request to {url} failed: {exc}") from None
+        try:
+            response = conn.getresponse()
+            raw = response.read()
+        except (http.client.HTTPException, OSError, TimeoutError) as exc:
+            _close()
+            session._reset_stream()
+            raise ProtocolError(f"request to {url} failed: {exc!r}") from None
+        if response.will_close:
+            _close()
+        if response.status != 200:
+            _close()
             session._reset_stream()
             message = None
             try:
-                parsed = json.loads(raw)
+                parsed = json.loads(raw.decode("utf-8", errors="replace"))
                 if isinstance(parsed, dict):
                     for key in ("error", "message"):
                         if isinstance(parsed.get(key), str):
@@ -90,14 +134,9 @@ def _install_turso_timeout(connection: Any, seconds: float) -> None:
             except ValueError:
                 pass
             if message is not None:
-                raise ProtocolError(f"HTTP status {exc.code}: {message}") from None
-            raise ProtocolError(f"HTTP status {exc.code}") from None
-        except urllib.error.URLError as exc:
-            session._reset_stream()
-            raise ProtocolError(f"request to {url} failed: {exc.reason}") from None
-        except (HTTPException, OSError, TimeoutError) as exc:
-            session._reset_stream()
-            raise ProtocolError(f"request to {url} failed: {exc!r}") from None
+                raise ProtocolError(f"HTTP status {response.status}: {message}") from None
+            raise ProtocolError(f"HTTP status {response.status}") from None
+        return raw
 
     session._post = _post
 

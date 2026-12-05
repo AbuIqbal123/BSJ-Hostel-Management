@@ -247,18 +247,23 @@ def _send_third_late_notices(
         """,
         resident_ids,
     ).fetchall()
-    sent = 0
-    for person in people:
-        count = connection.execute(
+    counts = {
+        row["resident_id"]: row["n"]
+        for row in connection.execute(
             f"""
-            SELECT COUNT(*) AS n
+            SELECT resident_id, COUNT(*) AS n
             FROM outings
-            WHERE resident_id = ?
+            WHERE resident_id IN ({marks})
               AND grace_ends_at >= ?
               AND {LATE_OUTING_CLAUSE}
+            GROUP BY resident_id
             """,
-            (person["resident_id"], window_start, now_text),
-        ).fetchone()["n"]
+            (*resident_ids, window_start, now_text),
+        ).fetchall()
+    }
+    sent = 0
+    for person in people:
+        count = counts.get(person["resident_id"], 0)
         if count != _LATE_THRESHOLD:
             continue
         body = fill_template(
