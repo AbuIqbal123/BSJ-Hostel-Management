@@ -362,3 +362,188 @@ def test_duplicate_notice_does_not_drop_the_return(database_path: Path) -> None:
             assert audits == 1
         finally:
             connection.close()
+
+
+SECOND_ID = "c44ef000-0000-4000-8000-000000000009"
+THIRD_ID = "d55f0000-0000-4000-8000-000000000010"
+SECOND_OUTING = "e7700000-0000-4000-8000-000000000202"
+THIRD_OUTING = "e7700000-0000-4000-8000-000000000203"
+SECOND_PRIOR = "e7700000-0000-4000-8000-000000000211"
+THIRD_PRIOR_ONE = "e7700000-0000-4000-8000-000000000212"
+THIRD_PRIOR_TWO = "e7700000-0000-4000-8000-000000000213"
+
+
+def _issue_three_late_residents(path: Path) -> None:
+    """Three residents outside past grace: on her first, second, and third late."""
+    hasher = PasswordHasher()
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA foreign_keys=ON;")
+        connection.execute(
+            """
+            INSERT INTO rooms (id, block_id, number, label, bed_count, is_active)
+            VALUES (?, ?, '204', 'B-204', 4, 1)
+            """,
+            (ROOM_ID, BLOCK_B),
+        )
+        for user_id, role, username, full_name, phrase, job in (
+            (GATE_ID, "gate", "gate.fatima", "Fatima Khan", role_credential("gate"), "Gatekeeper"),
+            (WARDEN_ID, "warden", "warden.sara", "Sara Malik", role_credential("warden"), "Warden"),
+        ):
+            connection.execute(
+                """
+                INSERT INTO users (
+                  id, role, username, full_name, password_hash, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)
+                """,
+                (
+                    user_id,
+                    role,
+                    username,
+                    full_name,
+                    hasher.hash(phrase),
+                    CREATED,
+                    CREATED,
+                ),
+            )
+            connection.execute(
+                "INSERT INTO staff (user_id, job_title) VALUES (?, ?)",
+                (user_id, job),
+            )
+        for user_id, username, full_name, enrolment, guardian, qr in (
+            (RESIDENT_ID, "24-GLLB-118", "Aisha Khan", "24-GLLB-118", "+919876543210", "bsj:v1:test-first-late"),
+            (SECOND_ID, "24-BA-002", "Maryam Siddiqui", "24-BA-002", "+919876543211", "bsj:v1:test-second-late"),
+            (THIRD_ID, "24-BSC-003", "Nadira Qureshi", "24-BSC-003", "+919876543212", "bsj:v1:test-third-late"),
+        ):
+            connection.execute(
+                """
+                INSERT INTO users (
+                  id, role, username, full_name, password_hash, status, created_at, updated_at
+                ) VALUES (?, 'resident', ?, ?, ?, 'active', ?, ?)
+                """,
+                (
+                    user_id,
+                    username,
+                    full_name,
+                    hasher.hash(role_credential("unused-resident-login")),
+                    CREATED,
+                    CREATED,
+                ),
+            )
+            connection.execute(
+                """
+                INSERT INTO residents (
+                  user_id, enrolment_number, course, room_id, guardian_name, guardian_phone,
+                  qr_token, presence, created_at, updated_at
+                ) VALUES (?, ?, 'B.A. LL.B. (Hons.)', ?, 'Guardian',
+                  ?, ?, 'outside', ?, ?)
+                """,
+                (user_id, enrolment, ROOM_ID, guardian, qr, CREATED, CREATED),
+            )
+        for outing_id, resident_id in (
+            (OUTING_ID, RESIDENT_ID),
+            (SECOND_OUTING, SECOND_ID),
+            (THIRD_OUTING, THIRD_ID),
+        ):
+            connection.execute(
+                """
+                INSERT INTO outings (
+                  id, resident_id, permission_id, type, status, destination_id, place,
+                  expected_return_at, grace_ends_at, exited_at, exit_recorded_by,
+                  returned_at, return_recorded_by, created_at, updated_at, cancelled_at, hall_date
+                ) VALUES (
+                  ?, ?, NULL, 'ordinary', 'outside', NULL, 'Maulana Azad Library',
+                  ?, ?, ?, ?,
+                  NULL, NULL, ?, ?, NULL, '2026-09-30'
+                )
+                """,
+                (
+                    outing_id,
+                    resident_id,
+                    EXPECTED,
+                    GRACE_ENDS,
+                    EXITED,
+                    GATE_ID,
+                    CREATED,
+                    EXITED,
+                ),
+            )
+        for outing_id, resident_id, day in (
+            (SECOND_PRIOR, SECOND_ID, "2026-09-10"),
+            (THIRD_PRIOR_ONE, THIRD_ID, "2026-09-10"),
+            (THIRD_PRIOR_TWO, THIRD_ID, "2026-09-20"),
+        ):
+            connection.execute(
+                """
+                INSERT INTO outings (
+                  id, resident_id, permission_id, type, status, destination_id, place,
+                  expected_return_at, grace_ends_at, exited_at, exit_recorded_by,
+                  returned_at, return_recorded_by, created_at, updated_at, cancelled_at, hall_date
+                ) VALUES (
+                  ?, ?, NULL, 'ordinary', 'returned', NULL, 'Maulana Azad Library',
+                  ?, ?, ?, ?,
+                  ?, ?, ?, ?, NULL, ?
+                )
+                """,
+                (
+                    outing_id,
+                    resident_id,
+                    f"{day}T11:30:00Z",
+                    f"{day}T12:00:00Z",
+                    f"{day}T10:00:00Z",
+                    GATE_ID,
+                    f"{day}T13:00:00Z",
+                    GATE_ID,
+                    f"{day}T10:00:00Z",
+                    f"{day}T13:00:00Z",
+                    day,
+                ),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+class _CountingConnection:
+    """Records the SQL of each execute, so the late count can prove it runs once."""
+
+    def __init__(self, inner: sqlite3.Connection) -> None:
+        self._inner = inner
+        self.statements: list[str] = []
+
+    def execute(self, sql, parameters=()):
+        self.statements.append(sql)
+        return self._inner.execute(sql, parameters)
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
+def test_third_late_counts_once_for_several_late_residents(
+    database_path: Path,
+) -> None:
+    from app.shared.migrate import migrate
+    from app.shared.sms import consider_late_notices
+
+    migrate()
+    _issue_three_late_residents(database_path)
+    inner = sqlite3.connect(database_path)
+    try:
+        inner.row_factory = sqlite3.Row
+        counting = _CountingConnection(inner)
+        sent = consider_late_notices(counting, "2026-09-30T12:30:00Z")
+        rows = inner.execute(
+            """
+            SELECT resident_id, notice_type, status FROM guardian_messages
+            ORDER BY resident_id
+            """
+        ).fetchall()
+    finally:
+        inner.close()
+
+    assert sent == 1
+    assert [(row["resident_id"], row["notice_type"], row["status"]) for row in rows] == [
+        (THIRD_ID, "third_late", "sent"),
+    ]
+    counts = [sql for sql in counting.statements if "COUNT(*)" in sql]
+    assert len(counts) == 1

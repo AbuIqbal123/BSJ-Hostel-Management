@@ -273,6 +273,7 @@
     "destinations_one_active_other",
     "guardian_messages_dedupe",
     "guardian_messages_outing_id",
+    "guardian_messages_resident_notice_year",
     "guest_stay_decisions_stay",
     "guest_stays_created_at",
     "guest_stays_host_created",

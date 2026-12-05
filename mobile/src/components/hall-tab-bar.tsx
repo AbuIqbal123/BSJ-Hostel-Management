@@ -1,4 +1,4 @@
-import { Feather } from "@expo/vector-icons";
+import Feather from "@expo/vector-icons/Feather";
 import type { Tabs } from "expo-router/js-tabs";
 import type { ComponentProps } from "react";
 import { Pressable, StyleSheet, Text, View, type ColorValue } from "react-native";

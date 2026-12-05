@@ -120,6 +120,7 @@ When a mistake repeats, fix it so it cannot happen, then add a row here. Drop th
 | No blind `except Exception` and no `try`/`except`/`pass` | `ruff check` rules BLE001, S110, and SIM105 |
 | Every route depends on the signed-in account unless it is on the public list. The guest digest also accepts `digest_caller` (provost or `SMS_DIGEST_TOKEN`). Internal late-notices accepts `internal_cron_caller` (`INTERNAL_CRON_TOKEN`) | `backend/app/shared/auth/tests/test_route_auth.py` |
 | Every test file has a `docs/tests/tests.md` entry and the stated count matches, `docs/api/api.md` matches `backend/openapi.yaml`, and every OpenAPI path is in Postman | `backend/scripts/check_docs.py`, run by CI |
+| A request that reads a list runs a bounded number of database queries: no query per row, no whole-table load filtered in Python, no same rows read twice, and a LIMIT in SQL for a list | `backend/app/shared/tests/test_query_budgets.py` (query budgets for home, register summary, history, and third-late) |
 | On the phone, no silent catch outside `src/safe.ts` and no `new Date()` outside `src/format-when.ts` (use `hallNow()`) | `npm run lint` warnings from `mobile/eslint.config.mjs` |
 
 ## Cursor Cloud specific instructions

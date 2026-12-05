@@ -12,12 +12,10 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { Feather } from "@expo/vector-icons";
-import { SourceSans3_400Regular, SourceSans3_600SemiBold } from "@expo-google-fonts/source-sans-3";
-import { SourceSerif4_600SemiBold } from "@expo-google-fonts/source-serif-4";
-import { IBMPlexMono_500Medium } from "@expo-google-fonts/ibm-plex-mono";
+import Feather from "@expo/vector-icons/Feather";
 
 import { HallMark } from "@/components/hall-mark";
+import { hallFonts } from "@/fonts";
 import { PushRouter } from "@/components/push-router";
 import { applyHallUpdate } from "@/hall-update";
 import { leavesWhenSignedIn, routeSettled } from "@/launch";
@@ -182,10 +180,7 @@ function AppShell({ fontsReady }: { fontsReady: boolean }) {
 function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     ...Feather.font,
-    SourceSans3_400Regular,
-    SourceSans3_600SemiBold,
-    SourceSerif4_600SemiBold,
-    IBMPlexMono_500Medium,
+    ...hallFonts,
   });
 
   useEffect(() => {

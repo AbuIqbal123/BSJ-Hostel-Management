@@ -671,3 +671,558 @@ def test_resident_history(database_path: Path, monkeypatch: pytest.MonkeyPatch) 
         finally:
             connection.close()
         assert audit == ["auth.login", "auth.login"]
+
+
+# Many history items across kinds and dates, for the SQL pushdown test.
+# Ended_at values are distinct except the two guest-stay notice ties,
+# where the notice id sorts above the stay id.
+MANY_FINISHED = {
+    2: "e7700000-0000-4000-8000-000000000101",
+    5: "e7700000-0000-4000-8000-000000000102",
+    8: "e7700000-0000-4000-8000-000000000103",
+    11: "e7700000-0000-4000-8000-000000000104",
+    14: "e7700000-0000-4000-8000-000000000105",
+    17: "e7700000-0000-4000-8000-000000000106",
+    20: "e7700000-0000-4000-8000-000000000107",
+    23: "e7700000-0000-4000-8000-000000000108",
+}
+MANY_UNUSED_OUTING = {
+    4: "e7700000-0000-4000-8000-000000000111",
+    25: "e7700000-0000-4000-8000-000000000112",
+}
+MANY_CANCELLED_OUTING = "e7700000-0000-4000-8000-000000000113"
+MANY_COMPLETED = {
+    7: "f8800000-0000-4000-8000-000000000121",
+    21: "f8800000-0000-4000-8000-000000000122",
+}
+MANY_REJECTED_PERMISSION = "f8800000-0000-4000-8000-000000000123"
+MANY_EXPIRED_PERMISSION = "f8800000-0000-4000-8000-000000000124"
+MANY_CANCELLED_HOME = "f8800000-0000-4000-8000-000000000125"
+MANY_APPROVED_HOME = "f8800000-0000-4000-8000-000000000126"
+MANY_DEPARTED_STAY = {
+    3: "a9900000-0000-4000-8000-000000000131",
+    10: "a9900000-0000-4000-8000-000000000132",
+}
+MANY_REJECTED_STAY = "a9900000-0000-4000-8000-000000000133"
+MANY_UNUSED_STAY = "a9900000-0000-4000-8000-000000000134"
+MANY_DECIDED_NOTICE = "b5500000-0000-4000-8000-000000000141"
+MANY_ROOMMATE_NOTICE = "b5500000-0000-4000-8000-000000000142"
+
+# Newest ended_at first.
+MANY_ROWS = [
+    MANY_CANCELLED_HOME,
+    MANY_CANCELLED_OUTING,
+    MANY_UNUSED_STAY,
+    MANY_UNUSED_OUTING[25],
+    MANY_FINISHED[23],
+    MANY_COMPLETED[21],
+    MANY_FINISHED[20],
+    MANY_APPROVED_HOME,
+    MANY_ROOMMATE_NOTICE,
+    MANY_REJECTED_STAY,
+    MANY_FINISHED[17],
+    MANY_EXPIRED_PERMISSION,
+    MANY_FINISHED[14],
+    MANY_REJECTED_PERMISSION,
+    MANY_FINISHED[11],
+    MANY_DECIDED_NOTICE,
+    MANY_DEPARTED_STAY[10],
+    MANY_FINISHED[8],
+    MANY_COMPLETED[7],
+    MANY_FINISHED[5],
+    MANY_UNUSED_OUTING[4],
+    MANY_DEPARTED_STAY[3],
+    MANY_FINISHED[2],
+]
+MANY_OUTINGS = [
+    MANY_CANCELLED_OUTING,
+    MANY_UNUSED_OUTING[25],
+    MANY_FINISHED[23],
+    MANY_FINISHED[20],
+    MANY_FINISHED[17],
+    MANY_FINISHED[14],
+    MANY_FINISHED[11],
+    MANY_FINISHED[8],
+    MANY_FINISHED[5],
+    MANY_UNUSED_OUTING[4],
+    MANY_FINISHED[2],
+]
+MANY_LATE = [
+    MANY_COMPLETED[21],
+    MANY_EXPIRED_PERMISSION,
+    MANY_REJECTED_PERMISSION,
+    MANY_COMPLETED[7],
+]
+MANY_HOME = [MANY_CANCELLED_HOME, MANY_APPROVED_HOME]
+MANY_GUESTS = [
+    MANY_UNUSED_STAY,
+    MANY_ROOMMATE_NOTICE,
+    MANY_REJECTED_STAY,
+    MANY_DECIDED_NOTICE,
+    MANY_DEPARTED_STAY[10],
+    MANY_DEPARTED_STAY[3],
+]
+
+
+def _seed_many(path: Path) -> None:
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA foreign_keys=ON;")
+        for day, outing_id in MANY_FINISHED.items():
+            test_home.insert_outing(
+                connection,
+                outing_id,
+                test_home.RESIDENT_ID,
+                "returned",
+                "Shamshad Market",
+                starts_at=f"2026-09-{day:02d}T02:00:00Z",
+                expected_return_at=f"2026-09-{day:02d}T12:00:00Z",
+                grace_ends_at=f"2026-09-{day:02d}T12:30:00Z",
+                exited_at=f"2026-09-{day:02d}T04:00:00Z",
+                returned_at=f"2026-09-{day:02d}T10:00:00Z",
+                created_at=f"2026-09-{day:02d}T02:00:00Z",
+            )
+        for day, outing_id in MANY_UNUSED_OUTING.items():
+            test_home.insert_outing(
+                connection,
+                outing_id,
+                test_home.RESIDENT_ID,
+                "planned",
+                "Women's College",
+                starts_at=f"2026-09-{day:02d}T04:00:00Z",
+                expected_return_at=f"2026-09-{day:02d}T08:00:00Z",
+                grace_ends_at=f"2026-09-{day:02d}T08:30:00Z",
+                created_at=f"2026-09-{day:02d}T03:00:00Z",
+            )
+        test_home.insert_outing(
+            connection,
+            MANY_CANCELLED_OUTING,
+            test_home.RESIDENT_ID,
+            "cancelled",
+            "City bookshop",
+            starts_at="2026-09-26T04:00:00Z",
+            expected_return_at="2026-09-26T08:00:00Z",
+            grace_ends_at="2026-09-26T08:30:00Z",
+            created_at="2026-09-26T03:00:00Z",
+            cancelled_at="2026-09-26T05:00:00Z",
+        )
+        permissions = (
+            (
+                MANY_COMPLETED[7],
+                "late_night",
+                "completed",
+                "J.N. Medical College",
+                None,
+                "2026-09-07T14:00:00Z",
+                "2026-09-07T16:00:00Z",
+                test_home.WARDEN_ID,
+                "2026-09-07T10:00:00Z",
+                None,
+                "2026-09-07T09:00:00Z",
+            ),
+            (
+                MANY_COMPLETED[21],
+                "late_night",
+                "completed",
+                "J.N. Medical College",
+                None,
+                "2026-09-21T14:00:00Z",
+                "2026-09-21T16:00:00Z",
+                test_home.WARDEN_ID,
+                "2026-09-21T10:00:00Z",
+                None,
+                "2026-09-21T09:00:00Z",
+            ),
+            (
+                MANY_REJECTED_PERMISSION,
+                "late_night",
+                "rejected",
+                "Refused place",
+                None,
+                "2026-09-13T14:00:00Z",
+                "2026-09-13T16:00:00Z",
+                test_home.WARDEN_ID,
+                "2026-09-13T09:00:00Z",
+                "Not this evening.",
+                "2026-09-13T08:00:00Z",
+            ),
+            (
+                MANY_EXPIRED_PERMISSION,
+                "late_night",
+                "approved",
+                "Seminar Hall",
+                None,
+                "2026-09-15T14:00:00Z",
+                "2026-09-15T18:00:00Z",
+                test_home.WARDEN_ID,
+                "2026-09-15T10:00:00Z",
+                None,
+                "2026-09-15T09:00:00Z",
+            ),
+            (
+                MANY_CANCELLED_HOME,
+                "home_going",
+                "cancelled",
+                "Called off",
+                "12 Park Road",
+                "2026-09-27T14:00:00Z",
+                "2026-09-27T16:00:00Z",
+                None,
+                None,
+                None,
+                "2026-09-27T08:00:00Z",
+            ),
+            (
+                MANY_APPROVED_HOME,
+                "home_going",
+                "approved",
+                "Lucknow",
+                "12 Park Road",
+                "2026-09-19T02:30:00Z",
+                "2026-09-19T12:00:00Z",
+                test_home.WARDEN_ID,
+                "2026-09-19T10:00:00Z",
+                None,
+                "2026-09-19T09:00:00Z",
+            ),
+        )
+        connection.executemany(
+            """
+            INSERT INTO permissions (
+              id, resident_id, type, status, short_place, destination_detail, address,
+              reason, departure_at, expected_return_at, decided_by, decided_at,
+              decision_note, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, NULL, ?, 'A test reason.', ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    row_id,
+                    test_home.RESIDENT_ID,
+                    kind,
+                    status,
+                    place,
+                    address,
+                    departure,
+                    expected,
+                    decided_by,
+                    decided_at,
+                    note,
+                    created,
+                    created,
+                )
+                for (
+                    row_id,
+                    kind,
+                    status,
+                    place,
+                    address,
+                    departure,
+                    expected,
+                    decided_by,
+                    decided_at,
+                    note,
+                    created,
+                ) in permissions
+            ],
+        )
+        stays = (
+            (
+                MANY_DEPARTED_STAY[3],
+                "Sara Begum",
+                "2026-09-01",
+                "2026-09-03",
+                "departed",
+                "paid",
+                test_home.WARDEN_ID,
+                "2026-09-01T10:00:00Z",
+                test_home.WARDEN_ID,
+                "2026-09-01T12:00:00Z",
+                None,
+                "2026-09-01T04:00:00Z",
+                test_home.GATE_ID,
+                "2026-09-03T12:00:00Z",
+                test_home.GATE_ID,
+                "2026-09-01T08:00:00Z",
+                "2026-09-03T12:00:00Z",
+            ),
+            (
+                MANY_DEPARTED_STAY[10],
+                "Amina Khan",
+                "2026-09-09",
+                "2026-09-10",
+                "departed",
+                "paid",
+                test_home.WARDEN_ID,
+                "2026-09-09T10:00:00Z",
+                test_home.WARDEN_ID,
+                "2026-09-09T12:00:00Z",
+                None,
+                "2026-09-09T04:00:00Z",
+                test_home.GATE_ID,
+                "2026-09-10T12:00:00Z",
+                test_home.GATE_ID,
+                "2026-09-09T08:00:00Z",
+                "2026-09-10T12:00:00Z",
+            ),
+            (
+                MANY_REJECTED_STAY,
+                "Rejected Guest",
+                "2026-09-16",
+                "2026-09-17",
+                "rejected",
+                "unpaid",
+                None,
+                None,
+                test_home.WARDEN_ID,
+                "2026-09-16T12:00:00Z",
+                "Not this week.",
+                None,
+                None,
+                None,
+                None,
+                "2026-09-16T08:00:00Z",
+                "2026-09-16T12:00:00Z",
+            ),
+            (
+                MANY_UNUSED_STAY,
+                "Still Visiting",
+                "2026-09-24",
+                "2026-09-25",
+                "approved",
+                "unpaid",
+                None,
+                None,
+                test_home.WARDEN_ID,
+                "2026-09-24T12:00:00Z",
+                None,
+                None,
+                None,
+                None,
+                None,
+                "2026-09-24T08:00:00Z",
+                "2026-09-24T12:00:00Z",
+            ),
+        )
+        connection.executemany(
+            """
+            INSERT INTO guest_stays (
+              id, host_resident_id, guest_name, relation, guest_start_date, guest_end_date,
+              reason, status, payment_status, payment_marked_by, payment_marked_at,
+              decided_by, decided_at, decision_note,
+              arrived_at, arrived_recorded_by, departed_at, departed_recorded_by,
+              created_at, updated_at
+            ) VALUES (
+              ?, ?, ?, 'Sister', ?, ?, 'Visit.', ?, ?, ?, ?, ?, ?, ?,
+              ?, ?, ?, ?, ?, ?
+            )
+            """,
+            [
+                (
+                    row_id,
+                    test_home.RESIDENT_ID,
+                    guest_name,
+                    start,
+                    end,
+                    status,
+                    payment,
+                    marked_by,
+                    marked_at,
+                    decided_by,
+                    decided_at,
+                    note,
+                    arrived_at,
+                    arrived_by,
+                    departed_at,
+                    departed_by,
+                    created,
+                    updated,
+                )
+                for (
+                    row_id,
+                    guest_name,
+                    start,
+                    end,
+                    status,
+                    payment,
+                    marked_by,
+                    marked_at,
+                    decided_by,
+                    decided_at,
+                    note,
+                    arrived_at,
+                    arrived_by,
+                    departed_at,
+                    departed_by,
+                    created,
+                    updated,
+                ) in stays
+            ],
+        )
+        connection.executemany(
+            """
+            INSERT INTO resident_notifications (
+              id, resident_id, kind, record_id, actor_user_id, decision, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    MANY_DECIDED_NOTICE,
+                    test_home.RESIDENT_ID,
+                    "guest_stay_decided",
+                    MANY_DEPARTED_STAY[10],
+                    "",
+                    "approved",
+                    "2026-09-10T12:00:00Z",
+                ),
+                (
+                    MANY_ROOMMATE_NOTICE,
+                    test_home.RESIDENT_ID,
+                    "guest_stay_roommate_decided",
+                    MANY_REJECTED_STAY,
+                    test_home.OTHER_ID,
+                    "rejected",
+                    "2026-09-17T12:00:00Z",
+                ),
+            ],
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_resident_history_many_items(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", test_home.FrozenClock().utc_now)
+    with TestClient(app) as client:
+        test_home.issue_people(database_path)
+        resident = test_home.sign_in(client, "24-GLLB-118", role_credential("resident"))
+        headers = {"Authorization": f"Bearer {resident}"}
+        _seed_many(database_path)
+
+        full = client.get("/api/v1/me/history", headers=headers)
+        assert full.status_code == 200
+        assert _ids(full.json()) == MANY_ROWS
+        assert full.json()["next_cursor"] is None
+
+        # Paging walks the same rows in the same order, three at a time.
+        walked: list[dict] = []
+        cursor = None
+        while True:
+            query = "/api/v1/me/history?limit=3" + (f"&cursor={cursor}" if cursor else "")
+            page = client.get(query, headers=headers).json()
+            assert len(page["items"]) <= 3
+            walked.extend(page["items"])
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+        assert _ids({"items": walked}) == MANY_ROWS
+
+        assert (
+            _ids(client.get("/api/v1/me/history?kind=outing", headers=headers).json())
+            == MANY_OUTINGS
+        )
+        assert (
+            _ids(client.get("/api/v1/me/history?kind=late_night", headers=headers).json())
+            == MANY_LATE
+        )
+        assert (
+            _ids(client.get("/api/v1/me/history?kind=home_going", headers=headers).json())
+            == MANY_HOME
+        )
+        assert (
+            _ids(client.get("/api/v1/me/history?kind=guest_stay", headers=headers).json())
+            == MANY_GUESTS
+        )
+
+        assert _ids(
+            client.get("/api/v1/me/history?on=2026-09-17", headers=headers).json()
+        ) == [MANY_ROOMMATE_NOTICE, MANY_REJECTED_STAY, MANY_FINISHED[17]]
+        assert _ids(
+            client.get("/api/v1/me/history?on=2026-09-25", headers=headers).json()
+        ) == [MANY_UNUSED_STAY, MANY_UNUSED_OUTING[25]]
+        assert _ids(
+            client.get(
+                "/api/v1/me/history?from=2026-09-09&to=2026-09-11", headers=headers
+            ).json()
+        ) == [MANY_FINISHED[11], MANY_DECIDED_NOTICE, MANY_DEPARTED_STAY[10]]
+        assert _ids(
+            client.get(
+                "/api/v1/me/history?kind=guest_stay&on=2026-09-17", headers=headers
+            ).json()
+        ) == [MANY_ROOMMATE_NOTICE, MANY_REJECTED_STAY]
+
+        # Paging with a kind filter walks the same subset.
+        walked = []
+        cursor = None
+        while True:
+            query = "/api/v1/me/history?kind=guest_stay&limit=2" + (
+                f"&cursor={cursor}" if cursor else ""
+            )
+            page = client.get(query, headers=headers).json()
+            walked.extend(page["items"])
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+        assert _ids({"items": walked}) == MANY_GUESTS
+
+
+class _CountingCursor:
+    """Records how many rows one fetchall returns."""
+
+    def __init__(self, cursor: sqlite3.Cursor, counts: list[int]) -> None:
+        self._cursor = cursor
+        self._counts = counts
+
+    def fetchall(self) -> list[sqlite3.Row]:
+        rows = self._cursor.fetchall()
+        self._counts.append(len(rows))
+        return rows
+
+    def __getattr__(self, name: str):
+        return getattr(self._cursor, name)
+
+
+class _CountingConnection:
+    """Counts the rows each query returns, so history can prove it reads one page per source."""
+
+    def __init__(self, inner: sqlite3.Connection) -> None:
+        self._inner = inner
+        self.row_counts: list[int] = []
+
+    def execute(self, sql, parameters=()):
+        return _CountingCursor(self._inner.execute(sql, parameters), self.row_counts)
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
+def test_history_items_reads_one_page_per_source(database_path: Path) -> None:
+    from app.shared.migrate import migrate
+    from app.residents.home.records import history_items
+
+    migrate()
+    test_home.issue_people(database_path)
+    _seed_many(database_path)
+
+    inner = sqlite3.connect(database_path)
+    try:
+        inner.row_factory = sqlite3.Row
+        counting = _CountingConnection(inner)
+        items = history_items(
+            counting,
+            test_home.RESIDENT_ID,
+            now_text="2026-09-30T13:00:00Z",
+            today="2026-09-30",
+            limit=2,
+        )
+    finally:
+        inner.close()
+
+    assert counting.row_counts, "history_items ran no query"
+    assert max(counting.row_counts) <= 3
+    assert [item.id for item in items[:2]] == MANY_ROWS[:2]
+    assert len(items) <= 4 * 3
