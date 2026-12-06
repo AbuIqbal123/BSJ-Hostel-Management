@@ -363,6 +363,63 @@ const hallPlugin = {
     "token-scale": scaleRule,
     "no-raw-text-input": textInputRule,
     "one-primary": onePrimaryRule,
+    "no-em-dash": {
+      meta: {
+        type: "problem",
+        docs: { description: "No em dashes (U+2014) in mobile UI copy." },
+        schema: [],
+        messages: {
+          emDash: "Do not use em dashes (U+2014) in UI copy. Use commas, periods, or hyphens.",
+        },
+      },
+      create(context) {
+        function check(node, raw) {
+          if (typeof raw === "string" && raw.includes("\u2014")) {
+            context.report({ node, messageId: "emDash" });
+          }
+        }
+        return {
+          Literal(node) {
+            check(node, node.value);
+          },
+          TemplateLiteral(node) {
+            for (const quasi of node.quasis) {
+              check(node, quasi.value.cooked);
+            }
+          },
+          JSXText(node) {
+            check(node, node.value);
+          },
+        };
+      },
+    },
+    "no-banned-typography": {
+      meta: {
+        type: "problem",
+        docs: { description: "Ban uppercase textTransform chrome and Inter/Roboto/Arial fonts." },
+        schema: [],
+        messages: {
+          uppercase: "ALL CAPS UI chrome is forbidden. Use sentence case.",
+          font: "Use the hall typography tokens (Source Serif 4, Source Sans 3, IBM Plex Mono), not Inter/Roboto/Arial.",
+        },
+      },
+      create(context) {
+        return {
+          Property(node) {
+            const name = keyName(node);
+            if (!name || node.value?.type !== "Literal" || typeof node.value.value !== "string") {
+              return;
+            }
+            if (name === "textTransform" && node.value.value.toLowerCase() === "uppercase") {
+              context.report({ node: node.value, messageId: "uppercase" });
+            }
+            if (name === "fontFamily" && /\b(Inter|Roboto|Arial)\b/i.test(node.value.value)) {
+              context.report({ node: node.value, messageId: "font" });
+            }
+          },
+        };
+      },
+    },
   },
 };
 
