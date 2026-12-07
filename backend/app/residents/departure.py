@@ -16,6 +16,7 @@ from app.residents.guests.decisions import (
     cancel_unarrived_guest_stays,
     refresh_pending_guest_approvals_for_room,
 )
+from app.residents.guests.evidence_retention import purge_guest_evidence_blobs
 from app.residents.identity.documents import clear_identity_document
 from app.residents.outings.transitions import move_outings
 from app.residents.permissions.transitions import move_permissions
@@ -23,7 +24,6 @@ from app.shared import clock
 from app.shared.audit import record_audit
 from app.shared.auth.accounts import end_access
 from app.shared.auth.security import hash_password
-from app.shared.late_notices import purge_guest_evidence_blobs
 from app.shared.presence import move_presence
 from app.staff.office.records import FORMER_ROOM_ID, new_hall_pass_token
 

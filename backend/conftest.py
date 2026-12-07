@@ -23,12 +23,9 @@ from app.shared.testing_env import signing_key_for_tests
 os.environ["SENTRY_DSN"] = ""
 
 # Fixture residents are inserted with SQL and stand for people already in the hall.
-# Signup and office create go through the API and must stay without a document
-# until a test uploads one. Those two writers are skipped here.
-_APP_RESIDENT_INSERTS = (
-    "/app/shared/auth/routes.py",
-    "/app/staff/office/residents_routes.py",
-)
+# Signup goes through the API and must stay without a document until a test
+# uploads one. That writer is skipped here.
+_APP_RESIDENT_INSERTS = ("/app/shared/auth/routes.py",)
 _APP_GUEST_STAY_INSERTS = ("/app/residents/guests/routes.py",)
 _FIXTURE_JPEG = b"\xff\xd8\xff\xd9"
 
@@ -100,7 +97,7 @@ class _FixtureConnection:
     """Test connections grant an identity document after a fixture resident insert.
 
     sqlite3.Connection.execute is read-only, so the grant sits on this wrapper.
-    Signup and office create are skipped by caller, and stay without a file.
+    Signup is skipped by caller, and stays without a file.
     """
 
     def __init__(self, inner: sqlite3.Connection) -> None:

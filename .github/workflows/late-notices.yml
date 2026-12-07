@@ -1,7 +1,9 @@
 name: Late notices
 
-# Wakes the Fly machine (auto_stop, min 0) every 10 minutes so late guardian
-# SMS/push and guest evidence retention still run when nobody opens the register.
+# Calls the hall every 10 minutes so late guardian SMS/push and guest evidence
+# retention run when nobody opens the register. GitHub only runs a schedule
+# from the default branch (main), and the call needs INTERNAL_CRON_TOKEN set
+# as a repository secret and as a Fly secret.
 # Guest-digest cron stays separate and off.
 
 on:

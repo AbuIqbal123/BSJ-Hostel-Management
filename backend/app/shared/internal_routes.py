@@ -46,6 +46,6 @@ CronDep = Annotated[None, Depends(internal_cron_caller)]
 
 @router.post("/late-notices")
 def post_late_notices(_auth: CronDep, connection: ConnectionDep) -> Response:
-    """Wake the machine: late guardian notices plus guest evidence retention."""
+    """Scheduled maintenance: late guardian notices plus guest evidence retention."""
     result = run_scheduled_maintenance(connection)
     return JSONResponse(status_code=200, content=result)
