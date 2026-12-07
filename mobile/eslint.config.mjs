@@ -34,6 +34,11 @@ const rawNow = {
   message: "new Date() reads the phone clock. Use hallNow() from format-when.ts.",
 };
 
+const directSentryRequire = {
+  selector: "CallExpression[callee.name='require'][arguments.0.value='@sentry/react-native']",
+  message: "Import observability helpers from @/observability, not @sentry/react-native directly.",
+};
+
 const parser = {
   parser: tseslint.parser,
   parserOptions: { ecmaFeatures: { jsx: true } },
@@ -42,26 +47,45 @@ const parser = {
 export default [
   {
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/safe.ts", "src/format-when.ts"],
+    ignores: ["src/safe.ts", "src/format-when.ts", "src/observability.ts", "src/__tests__/observability.test.ts"],
     languageOptions: parser,
     rules: {
-      "no-empty": "warn",
-      "no-restricted-syntax": ["warn", ...silentCatch, rawNow],
+      "no-empty": "error",
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@sentry/react-native",
+              message: "Import observability helpers from @/observability, not @sentry/react-native directly.",
+            },
+          ],
+        },
+      ],
+      "no-restricted-syntax": ["error", ...silentCatch, rawNow, directSentryRequire],
+    },
+  },
+  {
+    files: ["src/observability.ts", "src/__tests__/observability.test.ts"],
+    languageOptions: parser,
+    rules: {
+      "no-empty": "error",
+      "no-restricted-syntax": ["error", ...silentCatch, rawNow],
     },
   },
   {
     files: ["src/format-when.ts"],
     languageOptions: parser,
     rules: {
-      "no-empty": "warn",
-      "no-restricted-syntax": ["warn", ...silentCatch],
+      "no-empty": "error",
+      "no-restricted-syntax": ["error", ...silentCatch, directSentryRequire],
     },
   },
   {
     files: ["src/safe.ts"],
     languageOptions: parser,
     rules: {
-      "no-empty": "warn",
+      "no-empty": "error",
       "no-restricted-syntax": "off",
     },
   },
@@ -72,6 +96,15 @@ export default [
     rules: {
       "hall/no-raw-color": "error",
       "hall/token-scale": "error",
+      "hall/no-banned-typography": "error",
+    },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/__tests__/**", "src/theme/**"],
+    plugins: { hall },
+    rules: {
+      "hall/no-em-dash": "error",
     },
   },
   {

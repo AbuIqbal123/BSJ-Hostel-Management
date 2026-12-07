@@ -222,7 +222,7 @@ def test_push_tokens_and_messages(database_path: Path, monkeypatch: pytest.Monke
     assert ARTIFACT.read_text(encoding="utf-8") == text
 
 
-# Isolated: the Expo HTTP API. Failure cases first (docs/tests/tests.md).
+# Isolated: the Expo HTTP API. Failure cases first.
 EXPO_TICKETS = {
     "data": [
         {"status": "ok", "id": "XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"},

@@ -44,7 +44,7 @@ flowchart TB
   class records,sms,push store
 ```
 
-The same data model is applied at startup. Hosted hall records live in Turso. A laptop and the checks use `backend/data/hostel.db`. The arrow-by-arrow account is [`docs/architecture/system-architecture.md`](docs/architecture/system-architecture.md).
+The same data model is applied at startup. Hosted hall records live in Turso. A laptop and the checks use `backend/data/hostel.db`.
 
 ## Who opens what
 
@@ -150,15 +150,12 @@ Phone, from `mobile/`: `npx expo start`. Set `EXPO_PUBLIC_API_URL` when the phon
 
 | Document | What it is |
 |---|---|
-| [`docs/architecture/system-architecture.md`](docs/architecture/system-architecture.md) | The system as it stands |
+| [`backend/openapi.yaml`](backend/openapi.yaml) | HTTP contract served at `/docs` |
 | [`docs/database/database.md`](docs/database/database.md) | What the hall keeps, and the rules |
-| [`docs/api/api.md`](docs/api/api.md) | Every endpoint, for reading |
-| [`docs/design/workflows.md`](docs/design/workflows.md) | Screens and steps |
-| [`docs/design/design-system.md`](docs/design/design-system.md) | Forest, paper, gold, and type |
-| [`docs/tests/tests.md`](docs/tests/tests.md) | Every recorded test |
-| [`docs/security/pre-ship-checklist.md`](docs/security/pre-ship-checklist.md) | Before production |
-| [`mobile/AGENTS.md`](mobile/AGENTS.md) | Phone commands |
-| [`AGENTS.md`](AGENTS.md) | How a change is made |
+| [`docs/load.md`](docs/load.md) | Optional Locust load tests |
+| [`e2e/README.md`](e2e/README.md) | iOS end-to-end tests |
+| [`reference/hall-rules.md`](reference/hall-rules.md) | Printed hall notices |
+| [`AGENTS.md`](AGENTS.md) | Build and check commands |
 
 Swagger serves `backend/openapi.yaml`. A route must be in that file before it is registered.
 
