@@ -50,24 +50,25 @@ def purge_guest_evidence_blobs(
         """
         params = [*_ENDED, cutoff]
 
-    stay_ids = [
-        row[0]
-        for row in connection.execute(
-            f"SELECT id FROM guest_stays WHERE {stay_filter}",
-            params,
-        ).fetchall()
-    ]
-    identity = 0
-    payment = 0
-    for stay_id in stay_ids:
-        cur = connection.execute(
-            "DELETE FROM guest_stay_identity_documents WHERE guest_stay_id = ?",
-            (stay_id,),
-        )
-        identity += cur.rowcount
-        cur = connection.execute(
-            "DELETE FROM guest_stay_payment_evidence WHERE guest_stay_id = ?",
-            (stay_id,),
-        )
-        payment += cur.rowcount
-    return {"stays": len(stay_ids), "identity_blobs": identity, "payment_blobs": payment}
+    # Set-based on purpose: one round trip per statement on Turso, however
+    # many stays match. Ended stays keep matching after their blobs are gone,
+    # so a per-stay loop would grow with every stay the hall has ever ended.
+    stays = connection.execute(
+        f"SELECT COUNT(*) FROM guest_stays WHERE {stay_filter}",
+        params,
+    ).fetchone()[0]
+    identity = connection.execute(
+        f"""
+        DELETE FROM guest_stay_identity_documents
+        WHERE guest_stay_id IN (SELECT id FROM guest_stays WHERE {stay_filter})
+        """,
+        params,
+    ).rowcount
+    payment = connection.execute(
+        f"""
+        DELETE FROM guest_stay_payment_evidence
+        WHERE guest_stay_id IN (SELECT id FROM guest_stays WHERE {stay_filter})
+        """,
+        params,
+    ).rowcount
+    return {"stays": stays, "identity_blobs": identity, "payment_blobs": payment}
