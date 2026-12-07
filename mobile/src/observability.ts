@@ -14,6 +14,7 @@ import {
   observabilityTracesSampleRate,
   scrubBreadcrumb,
   scrubEvent,
+  scrubTransaction,
 } from "@/observability-scrub";
 
 let active = false;
@@ -43,6 +44,7 @@ export function initObservability(): void {
     ),
     sendDefaultPii: false,
     beforeSend: (event) => scrubEvent(event),
+    beforeSendTransaction: (event) => scrubTransaction(event),
     beforeBreadcrumb: (crumb) => scrubBreadcrumb(crumb),
   });
   active = true;
