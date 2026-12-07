@@ -396,14 +396,20 @@ const hallPlugin = {
     "no-banned-typography": {
       meta: {
         type: "problem",
-        docs: { description: "Ban uppercase textTransform chrome and Inter/Roboto/Arial fonts." },
+        docs: { description: "Ban uppercase textTransform chrome and enforce loaded hall fontFamily names." },
         schema: [],
         messages: {
           uppercase: "ALL CAPS UI chrome is forbidden. Use sentence case.",
-          font: "Use the hall typography tokens (Source Serif 4, Source Sans 3, IBM Plex Mono), not Inter/Roboto/Arial.",
+          font: "Use a loaded hall fontFamily (SourceSerif4_600SemiBold, SourceSans3_400Regular, SourceSans3_600SemiBold, IBMPlexMono_500Medium).",
         },
       },
       create(context) {
+        const ALLOWED_FONTS = new Set([
+          "SourceSerif4_600SemiBold",
+          "SourceSans3_400Regular",
+          "SourceSans3_600SemiBold",
+          "IBMPlexMono_500Medium",
+        ]);
         return {
           Property(node) {
             const name = keyName(node);
@@ -413,7 +419,7 @@ const hallPlugin = {
             if (name === "textTransform" && node.value.value.toLowerCase() === "uppercase") {
               context.report({ node: node.value, messageId: "uppercase" });
             }
-            if (name === "fontFamily" && /\b(Inter|Roboto|Arial)\b/i.test(node.value.value)) {
+            if (name === "fontFamily" && !ALLOWED_FONTS.has(node.value.value)) {
               context.report({ node: node.value, messageId: "font" });
             }
           },

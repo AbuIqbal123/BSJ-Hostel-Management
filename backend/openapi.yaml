@@ -49,7 +49,7 @@ info:
     download the file. Gate staff may not.
 
     Stored state and lifecycles live in `docs/database/database.md`. This file does not
-    repeat the column list. The reading copy of this contract is `docs/api/api.md`.
+    repeat the column list.
   license:
     name: Proprietary
     identifier: LicenseRef-proprietary

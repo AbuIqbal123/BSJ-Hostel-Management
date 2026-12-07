@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import re
 import subprocess
+import typing
 from pathlib import Path
 
 import yaml
+from pydantic import BaseModel
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_ROOT = REPO_ROOT / "backend"
@@ -135,3 +137,31 @@ def test_no_generated_native_mobile_dirs_committed() -> None:
     gitignore = (REPO_ROOT / "mobile" / ".gitignore").read_text(encoding="utf-8")
     assert "/ios" in gitignore
     assert "/android" in gitignore
+
+
+def _collect_missing_extra_forbid(tp: object, seen: set[type], offenders: list[str]) -> None:
+    if tp is None or (isinstance(tp, type) and tp in seen):
+        return
+    if isinstance(tp, type) and issubclass(tp, BaseModel):
+        seen.add(tp)
+        if tp.model_config.get("extra") != "forbid":
+            offenders.append(f"{tp.__module__}.{tp.__name__}")
+        for field in tp.model_fields.values():
+            _collect_missing_extra_forbid(field.annotation, seen, offenders)
+    for arg in typing.get_args(tp):
+        _collect_missing_extra_forbid(arg, seen, offenders)
+
+
+def test_route_models_forbid_extra() -> None:
+    from app.main import ROUTERS
+
+    seen: set[type] = set()
+    offenders: list[str] = []
+    for router in ROUTERS:
+        for route in router.routes:
+            _collect_missing_extra_forbid(getattr(route, "response_model", None), seen, offenders)
+            dependant = getattr(route, "dependant", None)
+            if dependant:
+                for param in getattr(dependant, "body_params", None) or []:
+                    _collect_missing_extra_forbid(param.field_info.annotation, seen, offenders)
+    assert offenders == []
