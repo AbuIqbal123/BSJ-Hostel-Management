@@ -292,9 +292,8 @@ run concurrently: records due late guardian SMS/push the same way as a
 register read, then deletes guest identity and payment evidence blobs for
 stays that ended (`departed`, `rejected`, or `cancelled`) at least
 `GUEST_EVIDENCE_RETENTION_DAYS` ago (default 90). Stay metadata and audit
-rows stay. GitHub Actions calls this every 10 minutes so a Fly machine
-with `min_machines_running = 0` still wakes. Register-triggered late
-notices stay. Guest-digest cron stays separate and off.
+rows stay. GitHub Actions calls this every 10 minutes so notices do not
+wait for a register read. Register-triggered late notices stay. Guest-digest cron stays separate and off.
 
 **Responses**
 

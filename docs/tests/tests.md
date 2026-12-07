@@ -57,7 +57,7 @@ Copy this block for each test and fill every field.
 | Field | Content |
 |---|---|
 | Test | `backend/app/shared/tests/test_late_notices_internal.py` |
-| Purpose | GitHub Actions can wake Fly every 10 minutes to record due late notices and delete aged guest evidence blobs without opening the register. |
+| Purpose | GitHub Actions can call the hall every 10 minutes to record due late notices and delete aged guest evidence blobs without opening the register. |
 | Actor | System job with `INTERNAL_CRON_TOKEN`. |
 | Preconditions | Hall exists. `INTERNAL_CRON_TOKEN` is set for the HTTP check. A cancelled stay with identity and payment blobs older than the retention window for the purge check. |
 | Action | `POST /api/v1/internal/late-notices` without a token, with Bearer, and with `X-Internal-Cron-Token`. Call `purge_guest_evidence_blobs` inside and after the retention window. |
