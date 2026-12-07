@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.shared.auth.security import hash_password
-from app.shared.late_notices import purge_guest_evidence_blobs
+from app.residents.guests.evidence_retention import purge_guest_evidence_blobs
 from app.shared.migrate import migrate
 from app.shared.testing_env import fixture_password
 
