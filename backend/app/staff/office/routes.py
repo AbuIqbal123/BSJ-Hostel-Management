@@ -171,7 +171,7 @@ def update_settings(
     _save_hall_patch(
         connection, account, current, changes, f"{account.full_name} updated hall settings."
     )
-    return load_settings(connection)
+    return merged
 
 
 @router.get("/notifications", response_model=HallNotifications)
@@ -203,4 +203,4 @@ def update_notifications(
         changes,
         f"{account.full_name} updated hall notification templates.",
     )
-    return load_notifications(connection)
+    return merged

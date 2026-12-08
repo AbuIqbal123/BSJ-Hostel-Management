@@ -55,25 +55,35 @@ SELECT event, place, exited_at, returned_at, outing_id, recorded_by
 FROM (
   SELECT
     'exited' AS event,
-    outings.place AS place,
-    outings.exited_at AS exited_at,
+    e.place AS place,
+    e.exited_at AS exited_at,
     CAST(NULL AS TEXT) AS returned_at,
-    outings.id AS outing_id,
+    e.id AS outing_id,
     exit_staff.full_name AS recorded_by
-  FROM outings
-  LEFT JOIN users AS exit_staff ON exit_staff.id = outings.exit_recorded_by
-  WHERE outings.resident_id = ? AND outings.exited_at IS NOT NULL
+  FROM (
+    SELECT id, place, exited_at, exit_recorded_by
+    FROM outings
+    WHERE resident_id = ? AND exited_at IS NOT NULL
+    ORDER BY exited_at DESC, id DESC
+    LIMIT 10
+  ) AS e
+  LEFT JOIN users AS exit_staff ON exit_staff.id = e.exit_recorded_by
   UNION ALL
   SELECT
     'returned',
-    outings.place,
+    r.place,
     CAST(NULL AS TEXT),
-    outings.returned_at,
-    outings.id,
+    r.returned_at,
+    r.id,
     return_staff.full_name
-  FROM outings
-  LEFT JOIN users AS return_staff ON return_staff.id = outings.return_recorded_by
-  WHERE outings.resident_id = ? AND outings.returned_at IS NOT NULL
+  FROM (
+    SELECT id, place, returned_at, return_recorded_by
+    FROM outings
+    WHERE resident_id = ? AND returned_at IS NOT NULL
+    ORDER BY returned_at DESC, id DESC
+    LIMIT 10
+  ) AS r
+  LEFT JOIN users AS return_staff ON return_staff.id = r.return_recorded_by
 )
 """
 
@@ -100,6 +110,26 @@ def hall_pass_outing_type(
     if usable is None or not usable.is_open:
         return None
     return usable.outing_type
+
+
+def load_live_permission_rows(
+    connection: sqlite3.Connection, resident_id: str
+) -> list[sqlite3.Row]:
+    """Pending, approved, and in-use permissions for one resident, newest first."""
+    return connection.execute(
+        """
+        SELECT
+          permissions.id, permissions.type, permissions.status, permissions.short_place,
+          permissions.destination_detail, permissions.address, permissions.reason,
+          permissions.departure_at, permissions.expected_return_at, permissions.decision_note,
+          permissions.decided_at, decider.full_name AS decided_by, permissions.created_at
+        FROM permissions
+        LEFT JOIN users AS decider ON decider.id = permissions.decided_by
+        WHERE permissions.resident_id = ? AND permissions.status IN ('pending', 'approved', 'in_use')
+        ORDER BY permissions.created_at DESC, permissions.id DESC
+        """,
+        (resident_id,),
+    ).fetchall()
 
 
 def active_permission(connection: sqlite3.Connection, resident_id: str) -> PermissionBody | None:
@@ -390,21 +420,35 @@ def history_items(
         if cursor_sql:
             conditions.append(f"({cursor_sql})")
             params.extend(cursor_params)
+        limit_sql = " LIMIT ?" if fetch is not None else ""
+        if fetch is not None:
+            params.append(fetch)
         sql = f"""
         SELECT
-          permissions.id,
-          permissions.type AS kind,
-          permissions.short_place AS place,
-          permissions.departure_at AS started_at,
-          permissions.expected_return_at AS ended_at,
-          permissions.status,
+          p.id,
+          p.type AS kind,
+          p.short_place AS place,
+          p.departure_at AS started_at,
+          p.expected_return_at AS ended_at,
+          p.status,
           exit_staff.full_name AS exit_recorded_by,
           return_staff.full_name AS return_recorded_by
-        FROM permissions
-        LEFT JOIN outings ON outings.id = (
+        FROM (
+          SELECT
+            permissions.id,
+            permissions.type,
+            permissions.short_place,
+            permissions.departure_at,
+            permissions.expected_return_at,
+            permissions.status
+          FROM permissions
+          WHERE {" AND ".join(conditions)}
+          ORDER BY permissions.expected_return_at DESC, permissions.id DESC{limit_sql}
+        ) AS p
+        LEFT JOIN outings ON p.status = 'completed' AND outings.id = (
           SELECT o.id
           FROM outings AS o
-          WHERE o.permission_id = permissions.id
+          WHERE o.permission_id = p.id
             AND o.exited_at IS NOT NULL
             AND o.returned_at IS NOT NULL
           ORDER BY o.returned_at DESC, o.id DESC
@@ -412,12 +456,8 @@ def history_items(
         )
         LEFT JOIN users AS exit_staff ON exit_staff.id = outings.exit_recorded_by
         LEFT JOIN users AS return_staff ON return_staff.id = outings.return_recorded_by
-        WHERE {" AND ".join(conditions)}
-        ORDER BY ended_at DESC, permissions.id DESC
+        ORDER BY ended_at DESC, p.id DESC
         """
-        if fetch is not None:
-            sql += " LIMIT ?"
-            params.append(fetch)
         permissions = connection.execute(sql, params).fetchall()
         for row in permissions:
             completed = row["status"] == "completed"

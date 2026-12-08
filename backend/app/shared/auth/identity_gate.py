@@ -31,14 +31,17 @@ def refuse_without_identity_document(
     user_id: str,
     method: str,
     path: str,
+    has_identity_document: bool | None = None,
 ) -> None:
     if role != "resident" or not path.startswith("/api/v1/me/"):
         return
     if (method.upper(), path) in IDENTITY_DOCUMENT_ALLOW:
         return
-    row = connection.execute(
-        "SELECT 1 FROM resident_identity_documents WHERE resident_user_id = ?",
-        (user_id,),
-    ).fetchone()
-    if row is None:
+    if has_identity_document is None:
+        row = connection.execute(
+            "SELECT 1 FROM resident_identity_documents WHERE resident_user_id = ?",
+            (user_id,),
+        ).fetchone()
+        has_identity_document = row is not None
+    if not has_identity_document:
         raise ApiError(403, "identity_document_required", IDENTITY_DOCUMENT_REQUIRED)

@@ -13,7 +13,7 @@ from datetime import date, datetime
 
 from app.residents.outings.records import LATE_OUTING_CLAUSE
 from app.shared import clock
-from app.shared.audit import record_audit
+from app.shared.audit import record_audit, record_audits
 from app.shared.config import get_settings
 
 SMS_BODY_LIMIT = 480
@@ -206,66 +206,74 @@ def consider_late_notices(connection: sqlite3.Connection, now_text: str) -> int:
     rows = connection.execute(
         """
         SELECT DISTINCT
-          outings.resident_id
+          outings.resident_id,
+          hall_settings.academic_year_start,
+          hall_settings.hall_name,
+          hall_settings.third_late_sms_template
         FROM outings
+        CROSS JOIN hall_settings
         WHERE outings.status = 'outside'
           AND outings.grace_ends_at < ?
+          AND hall_settings.id = 'hall'
         """,
         (now_text,),
     ).fetchall()
-    fresh = [row["resident_id"] for row in rows]
-    if not fresh:
+    if not rows:
         return 0
-    return _send_third_late_notices(connection, now_text, fresh)
+    fresh = [row["resident_id"] for row in rows]
+    return _send_third_late_notices(connection, now_text, fresh, settings=rows[0])
 
 
 def _send_third_late_notices(
-    connection: sqlite3.Connection, now_text: str, resident_ids: list[str]
+    connection: sqlite3.Connection,
+    now_text: str,
+    resident_ids: list[str],
+    *,
+    settings: sqlite3.Row | None = None,
 ) -> int:
-    settings = connection.execute(
-        """
-        SELECT academic_year_start, hall_name, third_late_sms_template
-        FROM hall_settings WHERE id = 'hall'
-        """
-    ).fetchone()
+    if not resident_ids:
+        return 0
+    if settings is None:
+        settings = connection.execute(
+            """
+            SELECT academic_year_start, hall_name, third_late_sms_template
+            FROM hall_settings WHERE id = 'hall'
+            """
+        ).fetchone()
     hall_day = clock.hall_calendar_date(now_text)
     opening = academic_year_opening(hall_day, settings["academic_year_start"])
     year_key = opening.isoformat()
     window_start = hall_date_start_utc(opening)
     marks = ",".join("?" for _ in resident_ids)
-    people = connection.execute(
+    # Only query residents who have not already received third_late this academic year
+    # and whose late outing count in this academic year equals the threshold.
+    due_rows = connection.execute(
         f"""
         SELECT
-          residents.user_id AS resident_id,
+          outings.resident_id,
+          COUNT(*) AS n,
           users.full_name AS resident_name,
           rooms.label AS room,
           residents.guardian_phone
-        FROM residents
-        JOIN users ON users.id = residents.user_id
+        FROM outings
+        JOIN residents ON residents.user_id = outings.resident_id
+        JOIN users ON users.id = outings.resident_id
         JOIN rooms ON rooms.id = residents.room_id
-        WHERE residents.user_id IN ({marks})
+        WHERE outings.resident_id IN ({marks})
+          AND outings.grace_ends_at >= ?
+          AND {LATE_OUTING_CLAUSE}
+          AND NOT EXISTS (
+            SELECT 1 FROM guardian_messages
+            WHERE dedupe_key = 'third_late:' || outings.resident_id || ':' || ?
+          )
+        GROUP BY outings.resident_id
+        HAVING COUNT(*) = ?
         """,
-        resident_ids,
+        (*resident_ids, window_start, now_text, year_key, _LATE_THRESHOLD),
     ).fetchall()
-    counts = {
-        row["resident_id"]: row["n"]
-        for row in connection.execute(
-            f"""
-            SELECT resident_id, COUNT(*) AS n
-            FROM outings
-            WHERE resident_id IN ({marks})
-              AND grace_ends_at >= ?
-              AND {LATE_OUTING_CLAUSE}
-            GROUP BY resident_id
-            """,
-            (*resident_ids, window_start, now_text),
-        ).fetchall()
-    }
     sent = 0
-    for person in people:
-        count = counts.get(person["resident_id"], 0)
-        if count != _LATE_THRESHOLD:
-            continue
+    for person in due_rows:
+        count = person["n"]
         body = fill_template(
             settings["third_late_sms_template"],
             {
@@ -304,16 +312,6 @@ def send_return_notice_if_due(
     now_text: str,
 ) -> bool:
     """After a return scan: send return notice only if a late notice was sent."""
-    late = connection.execute(
-        """
-        SELECT status
-        FROM guardian_messages
-        WHERE outing_id = ? AND notice_type = 'late_notice'
-        """,
-        (outing_id,),
-    ).fetchone()
-    if late is None or late["status"] != "sent":
-        return False
     row = connection.execute(
         """
         SELECT
@@ -323,12 +321,14 @@ def send_return_notice_if_due(
           residents.guardian_phone,
           hall_settings.hall_name,
           hall_settings.return_sms_template
-        FROM outings
+        FROM guardian_messages AS late_msg
+        JOIN outings ON outings.id = late_msg.outing_id
         JOIN residents ON residents.user_id = outings.resident_id
         JOIN users ON users.id = outings.resident_id
         JOIN rooms ON rooms.id = residents.room_id
         JOIN hall_settings ON hall_settings.id = 'hall'
-        WHERE outings.id = ?
+        WHERE late_msg.dedupe_key = 'late:' || ?
+          AND late_msg.status = 'sent'
         """,
         (outing_id,),
     ).fetchone()
@@ -431,47 +431,46 @@ def run_guest_digest(
     """
     hall_day = clock.hall_calendar_date(now_text)
     hall_date = hall_day.isoformat()
-    already_sent = connection.execute(
+    meta = connection.execute(
         """
-        SELECT 1 FROM guardian_messages
-        WHERE notice_type = 'guest_digest'
-          AND digest_hall_date = ?
-          AND status = 'sent'
-        LIMIT 1
+        SELECT
+          hs.hall_name,
+          hs.office_sms_phones,
+          hs.guest_digest_sms_template,
+          EXISTS (
+            SELECT 1 FROM guardian_messages
+            WHERE notice_type = 'guest_digest'
+              AND digest_hall_date = ?
+              AND status = 'sent'
+          ) AS already_sent,
+          (
+            SELECT MAX(created_at)
+            FROM guardian_messages
+            WHERE notice_type = 'guest_digest' AND status = 'sent'
+          ) AS last_sent,
+          (
+            SELECT MIN(digest_hall_date)
+            FROM guardian_messages
+            WHERE notice_type = 'guest_digest' AND status = 'failed'
+          ) AS earliest_failed
+        FROM hall_settings AS hs
+        WHERE hs.id = 'hall'
         """,
         (hall_date,),
     ).fetchone()
-    if already_sent is not None:
+    if meta["already_sent"]:
         return None
-    settings = connection.execute(
-        """
-        SELECT hall_name, office_sms_phones, guest_digest_sms_template
-        FROM hall_settings WHERE id = 'hall'
-        """
-    ).fetchone()
-    phones = [part for part in settings["office_sms_phones"].split("\n") if part]
+    phones = [part for part in meta["office_sms_phones"].split("\n") if part]
     if not phones:
         return None
-    last_sent = connection.execute(
-        """
-        SELECT MAX(created_at) AS at
-        FROM guardian_messages
-        WHERE notice_type = 'guest_digest' AND status = 'sent'
-        """
-    ).fetchone()["at"]
+    last_sent = meta["last_sent"]
     if last_sent is not None:
         watermark = last_sent
         operator = ">"
     else:
         # No successful digest yet. If an earlier day failed, start at that
         # hall day so those approvals are not skipped forever.
-        earliest_failed = connection.execute(
-            """
-            SELECT MIN(digest_hall_date) AS day
-            FROM guardian_messages
-            WHERE notice_type = 'guest_digest' AND status = 'failed'
-            """
-        ).fetchone()["day"]
+        earliest_failed = meta["earliest_failed"]
         if earliest_failed is not None:
             watermark = hall_date_start_utc(date.fromisoformat(earliest_failed))
         else:
@@ -508,33 +507,71 @@ def run_guest_digest(
         for row in stays
     ]
     body, truncated = compose_digest_body(
-        settings["guest_digest_sms_template"],
-        {"hall_name": settings["hall_name"], "hall_date": format_hall_day(hall_day)},
+        meta["guest_digest_sms_template"],
+        {"hall_name": meta["hall_name"], "hall_date": format_hall_day(hall_day)},
         lines,
     )
-    recorded = 0
-    for phone in phones:
-        inserted = _insert_message(
-            connection,
-            outing_id=None,
-            resident_id=None,
-            permission_id=None,
-            year_key=None,
-            digest_hall_date=hall_date,
-            notice_type="guest_digest",
-            phone=phone,
-            body=body,
-            now_text=now_text,
-            summary=f"Guest approval digest recorded for {format_hall_day(hall_day)}.",
-            actor_user_id=actor_user_id,
+    driver = get_settings().sms_driver
+    if driver == "mock":
+        status, reference, error = _mock_send(body)
+    else:
+        status, reference, error = (
+            "failed",
+            None,
+            "Live SMS driver is not configured in this build.",
         )
-        if inserted:
-            recorded += 1
-    if recorded == 0:
+    placeholders = ", ".join(
+        "(?, NULL, NULL, NULL, NULL, ?, 'guest_digest', ?, ?, ?, ?, ?, ?, ?, ?)"
+        for _ in phones
+    )
+    insert_params: list[object] = []
+    for phone in phones:
+        insert_params.extend(
+            (
+                str(uuid.uuid4()),
+                hall_date,
+                f"digest:{hall_date}:{phone}",
+                phone,
+                body,
+                driver,
+                status,
+                reference,
+                error,
+                now_text,
+            )
+        )
+    stored_rows = connection.execute(
+        f"""
+        INSERT INTO guardian_messages (
+          id, outing_id, resident_id, permission_id, year_key, digest_hall_date,
+          notice_type, dedupe_key, recipient_phone, body,
+          driver, status, provider_reference, error, created_at
+        ) VALUES {placeholders}
+        ON CONFLICT (dedupe_key) DO UPDATE SET
+          body = excluded.body,
+          driver = excluded.driver,
+          status = excluded.status,
+          provider_reference = excluded.provider_reference,
+          error = excluded.error,
+          created_at = excluded.created_at
+        WHERE guardian_messages.status = 'failed'
+        RETURNING id
+        """,
+        insert_params,
+    ).fetchall()
+    if not stored_rows:
         return None
+    summary = f"Guest approval digest recorded for {format_hall_day(hall_day)}."
+    record_audits(
+        connection,
+        [
+            (now_text, actor_user_id, _AUDIT["guest_digest"], "guardian_message", r["id"], summary, None)
+            for r in stored_rows
+        ],
+    )
     return {
         "hall_date": hall_date,
         "stay_count": len(stays),
-        "message_count": recorded,
+        "message_count": len(stored_rows),
         "truncated": truncated,
     }

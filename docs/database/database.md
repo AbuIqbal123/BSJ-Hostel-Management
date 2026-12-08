@@ -821,3 +821,30 @@ Besides the unique indexes that enforce one username, one open outside outing, a
 | outings_grace_ends_at | outings (grace_ends_at) | The staff inbox late events and the late-returns list by date. |
 | outings_resident_expected | outings (resident_id, expected_return_at) | A resident's own outings by date, for her history. |
 | push_tokens_user_id | push_tokens (user_id) | The phones of the people a push goes to. |
+| audit_log_entity_occurred | audit_log (entity_type, entity_id, occurred_at DESC, id DESC) | Entity-filtered audit log newest first without scanning the table. |
+| audit_log_occurred_id | audit_log (occurred_at DESC, id DESC) | Provost audit log sorted by timestamp and id without a temp B-tree. |
+| guardian_messages_created_at | guardian_messages (created_at DESC, id DESC) | Guardian SMS log newest first without scanning or sorting. |
+| guardian_messages_digest | guardian_messages (notice_type, status, digest_hall_date, created_at) WHERE notice_type = 'guest_digest' | Guest digest sent check and watermark lookup without scanning all SMS rows. |
+| guest_stays_arrived_at | guest_stays (arrived_at DESC, id DESC) WHERE arrived_at IS NOT NULL | Gate activity guest arrival branch sorted newest first. |
+| guest_stays_departed_at | guest_stays (departed_at DESC, id DESC) WHERE departed_at IS NOT NULL | Gate activity guest departure branch sorted newest first. |
+| guest_stays_host_end_date | guest_stays (host_resident_id, guest_end_date DESC, id DESC) | A resident's guest history sorted by end date. |
+| guest_stays_open_in_hall | guest_stays (guest_end_date) WHERE arrived_at IS NOT NULL AND departed_at IS NULL | Gate dining occupancy counts without scanning departed stays. |
+| guest_stays_pending_uploaded | guest_stays (created_at DESC, id DESC) WHERE status = 'pending' AND guest_identity_uploaded_at IS NOT NULL | Waiting guest stay queue and staff inbox reads. |
+| guest_stays_status_decided | guest_stays (status, decided_at, id) WHERE status IN ('approved', 'departed') AND decided_at IS NOT NULL | Guest approval digest range scan by decision timestamp. |
+| outings_exited_at | outings (exited_at DESC, id DESC) WHERE exited_at IS NOT NULL | Gate activity exit branch sorted newest first. |
+| outings_grace_ends_at_outside | outings (grace_ends_at, expected_return_at, id) WHERE status = 'outside' | Currently-late outside outings for register, late check, and late-returns without scanning returned rows. |
+| outings_late_past_expected | outings (expected_return_at DESC, id DESC) WHERE status = 'returned' AND returned_at > grace_ends_at | Past late-returns list sorted newest due first. |
+| outings_late_past_grace | outings (grace_ends_at, id) WHERE status = 'returned' AND returned_at > grace_ends_at | Staff inbox past-late events by grace timestamp. |
+| outings_permission_id | outings (permission_id) WHERE permission_id IS NOT NULL | Resident history join from completed permissions to their outing. |
+| outings_resident_exited | outings (resident_id, exited_at DESC, id DESC) WHERE exited_at IS NOT NULL | Resident recent exits and last movement timestamp. |
+| outings_resident_returned | outings (resident_id, returned_at DESC, id DESC) WHERE returned_at IS NOT NULL | Resident recent returns and last movement timestamp. |
+| outings_resident_status_expected | outings (resident_id, status, expected_return_at, id) | Resident open/planned outing lookups and plan expiry. |
+| outings_returned_at | outings (returned_at DESC, id DESC) WHERE returned_at IS NOT NULL | Gate activity return branch sorted newest first. |
+| permissions_active_expiry | permissions (status, type, departure_at, expected_return_at) WHERE status IN ('pending', 'approved') | Expiring passed permissions without scanning completed rows. |
+| permissions_resident_status_created | permissions (resident_id, status, created_at DESC, id DESC) | Resident active/approved/rejected permission lookups. |
+| resident_notifications_resident_kind | resident_notifications (resident_id, kind, record_id) | Resident guest-stay decision history lines. |
+| resident_notifications_resident_unread | resident_notifications (resident_id, created_at) WHERE read_at IS NULL | Resident unread count and unread inbox page. |
+| residents_presence_outside | residents (presence, user_id) WHERE presence = 'outside' | Register outside/late filters without scanning inside residents. |
+| residents_room_id | residents (room_id, user_id) | Roommate lookups, room capacity checks, and block filters without scanning all residents. |
+| sessions_user_live | sessions (user_id) WHERE revoked_at IS NULL | Revoking live sessions on logout, suspension, or password reset. |
+| users_role_status_name | users (role, status, full_name COLLATE NOCASE, id) | Sorted resident/staff directory lists and register CSV export. |

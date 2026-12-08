@@ -69,7 +69,9 @@ def _badge(connection, user_id: str, role: str) -> int:
     return unread_count(connection, user_id)
 
 
-def _messages(connection, job: PushJob) -> list[dict]:
+def _messages(
+    connection, job: PushJob, badges: dict[str, int] | None = None
+) -> list[dict]:
     if job.staff_roles:
         rows = connection.execute(
             f"""
@@ -77,6 +79,7 @@ def _messages(connection, job: PushJob) -> list[dict]:
             FROM push_tokens JOIN users ON users.id = push_tokens.user_id
             WHERE users.status = 'active'
               AND users.role IN ({",".join("?" * len(job.staff_roles))})
+            ORDER BY push_tokens.rowid
             """,
             job.staff_roles,
         ).fetchall()
@@ -86,10 +89,12 @@ def _messages(connection, job: PushJob) -> list[dict]:
             SELECT push_tokens.token, users.id AS user_id, users.role
             FROM push_tokens JOIN users ON users.id = push_tokens.user_id
             WHERE users.status = 'active' AND users.id IN ({",".join("?" * len(job.user_ids))})
+            ORDER BY push_tokens.rowid
             """,
             job.user_ids,
         ).fetchall()
-    badges: dict[str, int] = {}
+    if badges is None:
+        badges = {}
     messages = []
     for row in rows:
         if row["user_id"] not in badges:
@@ -120,7 +125,8 @@ def _deliver(jobs: list[PushJob]) -> None:
     settings = get_settings()
     connection = create_connection()
     try:
-        messages = [message for job in jobs for message in _messages(connection, job)]
+        badges: dict[str, int] = {}
+        messages = [message for job in jobs for message in _messages(connection, job, badges)]
         if not messages:
             return
         if settings.push_driver != "expo":
@@ -133,9 +139,14 @@ def _deliver(jobs: list[PushJob]) -> None:
         with httpx.Client(timeout=TIMEOUT_SECONDS, headers=headers) as client:
             dead = send_expo(client, messages)
         if dead:
-            connection.executemany(
-                "DELETE FROM push_tokens WHERE token = ?", [(token,) for token in dead]
-            )
+            unique_dead = list(dict.fromkeys(dead))
+            for start in range(0, len(unique_dead), 200):
+                chunk = unique_dead[start : start + 200]
+                marks = ", ".join("?" for _ in chunk)
+                connection.execute(
+                    f"DELETE FROM push_tokens WHERE token IN ({marks})",
+                    chunk,
+                )
             connection.commit()
             log.info("push removed %d unregistered token(s)", len(dead))
     finally:

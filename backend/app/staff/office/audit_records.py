@@ -81,31 +81,75 @@ def list_audit_rows(
         from_day=from_day,
         to_day=to_day,
     )
+    has_q = q is not None and bool(q.strip())
     join = "LEFT JOIN users AS actors ON actors.id = audit_log.actor_user_id"
-    total = connection.execute(
-        f"SELECT COUNT(*) AS n FROM audit_log {join}{where}",
-        params,
-    ).fetchone()["n"]
-    rows = connection.execute(
-        f"""
-        SELECT
-          audit_log.id,
-          audit_log.occurred_at,
-          audit_log.actor_user_id,
-          actors.full_name AS actor_name,
-          audit_log.action,
-          audit_log.entity_type,
-          audit_log.entity_id,
-          audit_log.summary
-        FROM audit_log
-        {join}
-        {where}
-        ORDER BY audit_log.occurred_at DESC, audit_log.id DESC
-        LIMIT ? OFFSET ?
-        """,
-        (*params, limit, offset),
-    ).fetchall()
-    return int(total), list(rows)
+    if has_q:
+        rows = connection.execute(
+            f"""
+            WITH counted AS (
+              SELECT COUNT(*) AS _total
+              FROM audit_log
+              {join}
+              {where}
+            ),
+            paged AS (
+              SELECT
+                audit_log.id,
+                audit_log.occurred_at,
+                audit_log.actor_user_id,
+                actors.full_name AS actor_name,
+                audit_log.action,
+                audit_log.entity_type,
+                audit_log.entity_id,
+                audit_log.summary
+              FROM audit_log
+              {join}
+              {where}
+              ORDER BY audit_log.occurred_at DESC, audit_log.id DESC
+              LIMIT ? OFFSET ?
+            )
+            SELECT counted._total, paged.*
+            FROM counted
+            LEFT JOIN paged ON 1=1
+            """,
+            (*params, *params, limit, offset),
+        ).fetchall()
+    else:
+        rows = connection.execute(
+            f"""
+            WITH counted AS (
+              SELECT COUNT(*) AS _total
+              FROM audit_log
+              {where}
+            ),
+            paged AS (
+              SELECT
+                audit_log.id,
+                audit_log.occurred_at,
+                audit_log.actor_user_id,
+                actors.full_name AS actor_name,
+                audit_log.action,
+                audit_log.entity_type,
+                audit_log.entity_id,
+                audit_log.summary
+              FROM (
+                SELECT *
+                FROM audit_log
+                {where}
+                ORDER BY audit_log.occurred_at DESC, audit_log.id DESC
+                LIMIT ? OFFSET ?
+              ) AS audit_log
+              {join}
+              ORDER BY audit_log.occurred_at DESC, audit_log.id DESC
+            )
+            SELECT counted._total, paged.*
+            FROM counted
+            LEFT JOIN paged ON 1=1
+            """,
+            (*params, *params, limit, offset),
+        ).fetchall()
+    total = int(rows[0]["_total"]) if rows else 0
+    return total, [row for row in rows if row["id"] is not None]
 
 
 def _spreadsheet_cell(value: str) -> str:
@@ -130,25 +174,50 @@ def build_audit_csv(
         from_day=from_day,
         to_day=to_day,
     )
+    has_q = q is not None and bool(q.strip())
     join = "LEFT JOIN users AS actors ON actors.id = audit_log.actor_user_id"
-    rows = connection.execute(
-        f"""
-        SELECT
-          audit_log.occurred_at,
-          actors.full_name AS actor_name,
-          audit_log.actor_user_id,
-          audit_log.action,
-          audit_log.entity_type,
-          audit_log.entity_id,
-          audit_log.summary
-        FROM audit_log
-        {join}
-        {where}
-        ORDER BY audit_log.occurred_at DESC, audit_log.id DESC
-        LIMIT ?
-        """,
-        (*params, EXPORT_ROW_CAP),
-    ).fetchall()
+    if has_q:
+        rows = connection.execute(
+            f"""
+            SELECT
+              audit_log.occurred_at,
+              actors.full_name AS actor_name,
+              audit_log.actor_user_id,
+              audit_log.action,
+              audit_log.entity_type,
+              audit_log.entity_id,
+              audit_log.summary
+            FROM audit_log
+            {join}
+            {where}
+            ORDER BY audit_log.occurred_at DESC, audit_log.id DESC
+            LIMIT ?
+            """,
+            (*params, EXPORT_ROW_CAP),
+        ).fetchall()
+    else:
+        rows = connection.execute(
+            f"""
+            SELECT
+              audit_log.occurred_at,
+              actors.full_name AS actor_name,
+              audit_log.actor_user_id,
+              audit_log.action,
+              audit_log.entity_type,
+              audit_log.entity_id,
+              audit_log.summary
+            FROM (
+              SELECT *
+              FROM audit_log
+              {where}
+              ORDER BY audit_log.occurred_at DESC, audit_log.id DESC
+              LIMIT ?
+            ) AS audit_log
+            {join}
+            ORDER BY audit_log.occurred_at DESC, audit_log.id DESC
+            """,
+            (*params, EXPORT_ROW_CAP),
+        ).fetchall()
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=AUDIT_CSV_HEADER, lineterminator="\n")
     writer.writeheader()

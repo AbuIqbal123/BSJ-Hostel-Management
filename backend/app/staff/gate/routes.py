@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated, Literal, NoReturn
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
@@ -17,9 +17,9 @@ from app.residents.outings.records import (
     OutingBody,
     expire_passed_plans,
     hours_refusal,
-    load_outing,
+    load_open_outing_rows,
+    outing_from_row,
     record_outing,
-    return_is_taken,
 )
 from app.residents.permissions.records import expire_passed_permissions
 from app.residents.outings.usable import find_usable_outing
@@ -29,7 +29,6 @@ from app.shared import push
 from app.shared.sms import consider_late_notices, send_return_notice_if_due
 from app.shared.auth.roles import GATE, require_roles
 from app.shared.auth.routes import Account, ConnectionDep
-from app.shared.db import hall_settings
 from app.shared.errors import ApiError
 from app.shared.presence import move_presence
 from app.staff.gate.records import (
@@ -130,7 +129,7 @@ gate_account = require_roles(GATE)
 GateDep = Annotated[Account, Depends(gate_account)]
 
 
-def _load_resident_by_qr(
+def _load_scan_context(
     connection: sqlite3.Connection, qr_payload: str
 ) -> sqlite3.Row | None:
     token = normalize_qr_payload(qr_payload)
@@ -139,34 +138,57 @@ def _load_resident_by_qr(
         SELECT
           residents.user_id,
           residents.presence,
-          residents.qr_token,
           users.full_name,
           users.status,
-          rooms.label AS room_label
+          rooms.label AS room_label,
+          hall_settings.grace_minutes,
+          hall_settings.summer_outing_start,
+          hall_settings.summer_outing_end,
+          hall_settings.winter_outing_start,
+          hall_settings.winter_outing_end,
+          hall_settings.summer_season_start,
+          hall_settings.winter_season_start,
+          hall_settings.permission_lead_minutes,
+          hall_settings.scan_duplicate_window_seconds,
+          open_outing.id AS open_id,
+          open_outing.permission_id AS open_permission_id,
+          open_outing.type AS open_type,
+          open_outing.place AS open_place,
+          open_outing.starts_at AS open_starts_at,
+          open_outing.expected_return_at AS open_expected_return_at,
+          open_outing.grace_ends_at AS open_grace_ends_at,
+          open_outing.exited_at AS open_exited_at,
+          open_outing.created_at AS open_created_at,
+          (
+            SELECT MAX(exited_at) FROM outings
+            WHERE resident_id = residents.user_id AND exited_at IS NOT NULL
+          ) AS last_exited_at,
+          (
+            SELECT MAX(returned_at) FROM outings
+            WHERE resident_id = residents.user_id AND returned_at IS NOT NULL
+          ) AS last_returned_at
         FROM residents
         JOIN users ON users.id = residents.user_id
         JOIN rooms ON rooms.id = residents.room_id
+        CROSS JOIN hall_settings
+        LEFT JOIN outings AS open_outing
+          ON open_outing.resident_id = residents.user_id
+         AND open_outing.status = 'outside'
         WHERE residents.qr_token = ?
+          AND hall_settings.id = 'hall'
         """,
         (token,),
     ).fetchone()
 
 
-def _last_movement_at(connection: sqlite3.Connection, resident_id: str) -> str | None:
-    row = connection.execute(
-        """
-        SELECT MAX(moment) AS moment
-        FROM (
-          SELECT exited_at AS moment FROM outings
-          WHERE resident_id = ? AND exited_at IS NOT NULL
-          UNION ALL
-          SELECT returned_at FROM outings
-          WHERE resident_id = ? AND returned_at IS NOT NULL
-        )
-        """,
-        (resident_id, resident_id),
-    ).fetchone()
-    return None if row is None else row["moment"]
+def _last_movement_from_context(ctx: sqlite3.Row) -> str | None:
+    exited = ctx["last_exited_at"]
+    returned = ctx["last_returned_at"]
+    if exited is None:
+        return returned
+    if returned is None:
+        return exited
+    return returned if returned >= exited else exited
 
 
 def _within_duplicate_window(
@@ -192,28 +214,18 @@ def _refuse(code: str, message: str, resident: sqlite3.Row) -> NoReturn:
     )
 
 
-def _outside_outing(connection: sqlite3.Connection, resident_id: str) -> sqlite3.Row | None:
-    return connection.execute(
-        """
-        SELECT id, permission_id, place
-        FROM outings
-        WHERE resident_id = ? AND status = 'outside'
-        ORDER BY exited_at DESC, id DESC
-        LIMIT 1
-        """,
-        (resident_id,),
-    ).fetchone()
-
-
 def _record_ordinary_exit(
     connection: sqlite3.Connection,
     *,
-    outing_id: str,
+    outing_row: sqlite3.Row,
+    resident_id: str,
     account: Account,
+    now: datetime,
     now_text: str,
     full_name: str,
-    place: str,
 ) -> OutingBody:
+    outing_id = outing_row["id"]
+    place = outing_row["place"]
     move_outings(
         connection,
         from_statuses=("planned",),
@@ -224,7 +236,7 @@ def _record_ordinary_exit(
     )
     move_presence(
         connection,
-        outing_id=outing_id,
+        user_id=resident_id,
         from_presence="inside",
         to_presence="outside",
         updated_at=now_text,
@@ -237,22 +249,43 @@ def _record_ordinary_exit(
         outing_id,
         f"{account.full_name} recorded an exit for {full_name} to {place}.",
     )
-    return load_outing(connection, outing_id)
+    return outing_from_row(
+        {
+            "id": outing_id,
+            "permission_id": outing_row["permission_id"],
+            "type": outing_row["type"],
+            "status": "outside",
+            "place": place,
+            "starts_at": outing_row["starts_at"],
+            "expected_return_at": outing_row["expected_return_at"],
+            "grace_ends_at": outing_row["grace_ends_at"],
+            "exited_at": now_text,
+            "exit_recorded_by_name": account.full_name,
+            "returned_at": None,
+            "return_recorded_by_name": None,
+            "created_at": outing_row["created_at"],
+        },
+        now=now,
+        now_text=now_text,
+    )
 
 
 def _open_permission_exit(
     connection: sqlite3.Connection,
     *,
-    permission: sqlite3.Row,
+    permission_id: str,
+    permission_type: str,
+    short_place: str,
+    expected_return_at: str,
     resident_id: str,
     account: Account,
     settings: sqlite3.Row,
+    now: datetime,
     now_text: str,
     full_name: str,
 ) -> OutingBody:
     outing_id = str(uuid.uuid4())
-    expected = permission["expected_return_at"]
-    expected_moment = clock.parse_instant(expected)
+    expected_moment = clock.parse_instant(expected_return_at)
     grace_ends_at = clock.format_instant(
         expected_moment + timedelta(minutes=int(settings["grace_minutes"]))
     )
@@ -272,10 +305,10 @@ def _open_permission_exit(
         (
             outing_id,
             resident_id,
-            permission["id"],
-            permission["type"],
-            permission["short_place"],
-            expected,
+            permission_id,
+            permission_type,
+            short_place,
+            expected_return_at,
             grace_ends_at,
             now_text,
             account.id,
@@ -289,7 +322,7 @@ def _open_permission_exit(
         from_statuses=("approved",),
         to_status="in_use",
         updated_at=now_text,
-        permission_id=permission["id"],
+        permission_id=permission_id,
     )
     move_presence(
         connection,
@@ -304,21 +337,40 @@ def _open_permission_exit(
         account.id,
         "outing.exit",
         outing_id,
-        f"{account.full_name} recorded an exit for {full_name} to {permission['short_place']}.",
+        f"{account.full_name} recorded an exit for {full_name} to {short_place}.",
     )
-    return load_outing(connection, outing_id)
+    return outing_from_row(
+        {
+            "id": outing_id,
+            "permission_id": permission_id,
+            "type": permission_type,
+            "status": "outside",
+            "place": short_place,
+            "starts_at": None,
+            "expected_return_at": expected_return_at,
+            "grace_ends_at": grace_ends_at,
+            "exited_at": now_text,
+            "exit_recorded_by_name": account.full_name,
+            "returned_at": None,
+            "return_recorded_by_name": None,
+            "created_at": now_text,
+        },
+        now=now,
+        now_text=now_text,
+    )
 
 
 def _record_return(
     connection: sqlite3.Connection,
     *,
     outing_id: str,
+    resident_id: str,
     permission_id: str | None,
     account: Account,
     now_text: str,
     full_name: str,
     place: str,
-) -> OutingBody:
+) -> None:
     # She is still outside here. A late notice is due before the return
     # changes that, including when nobody has opened the register.
     consider_late_notices(connection, now_text)
@@ -332,7 +384,7 @@ def _record_return(
     )
     move_presence(
         connection,
-        outing_id=outing_id,
+        user_id=resident_id,
         from_presence="outside",
         to_presence="inside",
         updated_at=now_text,
@@ -354,7 +406,6 @@ def _record_return(
         f"{account.full_name} recorded a return for {full_name} from {place}.",
     )
     send_return_notice_if_due(connection, outing_id=outing_id, now_text=now_text)
-    return load_outing(connection, outing_id)
 
 
 @router.post("/scans", response_model=ScanResult)
@@ -364,7 +415,7 @@ def scan_hall_pass(
     connection: ConnectionDep,
     background_tasks: BackgroundTasks,
 ) -> ScanResult:
-    resident = _load_resident_by_qr(connection, body.qr_payload)
+    resident = _load_scan_context(connection, body.qr_payload)
     if resident is None:
         raise ApiError(404, "unknown_hall_pass", "That hall pass was not recognised.")
     full_name = resident["full_name"]
@@ -379,16 +430,16 @@ def scan_hall_pass(
             resident,
         )
 
-    settings = hall_settings(connection)
     now = clock.utc_now()
     now_text = clock.format_instant(now)
-    expire_passed_plans(connection, resident_id, now_text)
-    expire_passed_permissions(connection, now_text, resident_id=resident_id)
-    connection.commit()
+    plans_expired = expire_passed_plans(connection, resident_id, now_text)
+    perms_expired = expire_passed_permissions(connection, now_text, resident_id=resident_id)
+    if plans_expired or perms_expired:
+        connection.commit()
 
-    last_at = _last_movement_at(connection, resident_id)
+    last_at = _last_movement_from_context(resident)
     if _within_duplicate_window(
-        last_at, now_text, int(settings["scan_duplicate_window_seconds"])
+        last_at, now_text, int(resident["scan_duplicate_window_seconds"])
     ):
         if presence == "outside":
             exit_clock = clock.hall_time_12(last_at or now_text)
@@ -404,13 +455,12 @@ def scan_hall_pass(
             )
         _refuse("duplicate_scan", message, resident)
 
-    stray_outside = _outside_outing(connection, resident_id)
-    if presence == "inside" and stray_outside is not None:
+    has_stray_outside = resident["open_id"] is not None
+    if presence == "inside" and has_stray_outside:
         _refuse("open_outing_exists", "This resident already has an open outing outside.", resident)
 
     if presence == "outside":
-        open_row = stray_outside
-        if open_row is None:
+        if not has_stray_outside:
             _refuse(
                 "no_outing_planned",
                 "This resident is marked outside but no open outing was found to return on.",
@@ -418,17 +468,18 @@ def scan_hall_pass(
             )
         # Her late row and late push are due before the return, as the SMS is.
         background_tasks.add_task(push.dispatch, record_late_outings(connection, now_text))
-        outing = _record_return(
+        _record_return(
             connection,
-            outing_id=open_row["id"],
-            permission_id=open_row["permission_id"],
+            outing_id=resident["open_id"],
+            resident_id=resident_id,
+            permission_id=resident["open_permission_id"],
             account=account,
             now_text=now_text,
             full_name=full_name,
-            place=open_row["place"],
+            place=resident["open_place"],
         )
         timeliness = _return_timeliness(
-            now_text, outing.expected_return_at, outing.grace_ends_at
+            now_text, resident["open_expected_return_at"], resident["open_grace_ends_at"]
         )
         message = (
             "Late. Status is now inside."
@@ -444,15 +495,22 @@ def scan_hall_pass(
                 return_timeliness=timeliness,
                 returned_at=now_text,
                 return_recorded_by_name=account.full_name,
-                outing_type=outing.outing_type,
-                place=outing.place,
-                expected_return_at=outing.expected_return_at,
-                minutes_late=_minutes_late(now_text, outing.expected_return_at, timeliness),
+                outing_type=resident["open_type"],
+                place=resident["open_place"],
+                expected_return_at=resident["open_expected_return_at"],
+                minutes_late=_minutes_late(
+                    now_text, resident["open_expected_return_at"], timeliness
+                ),
             ),
         )
 
+    open_rows = load_open_outing_rows(connection, resident_id)
     usable = find_usable_outing(
-        connection, resident_id, now, int(settings["permission_lead_minutes"])
+        connection,
+        resident_id,
+        now,
+        int(resident["permission_lead_minutes"]),
+        outing_rows=open_rows,
     )
     if usable is None:
         _refuse(
@@ -473,39 +531,41 @@ def scan_hall_pass(
             resident,
         )
     if usable.kind == "ordinary":
-        if hours_refusal(now, settings) is not None:
+        if hours_refusal(now, resident) is not None:
             _refuse(
                 "outside_ordinary_hours",
                 "Ordinary outings can only leave during ordinary hours.",
                 resident,
             )
         assert usable.outing_id is not None
+        matched_row = next(r for r in open_rows if r["id"] == usable.outing_id)
         outing = _record_ordinary_exit(
             connection,
-            outing_id=usable.outing_id,
+            outing_row=matched_row,
+            resident_id=resident_id,
             account=account,
+            now=now,
             now_text=now_text,
             full_name=full_name,
-            place=usable.place,
         )
     else:
         assert usable.permission_id is not None
-        if return_is_taken(connection, resident_id, usable.expected_return_at):
+        if any(r["expected_return_at"] == usable.expected_return_at for r in open_rows):
             _refuse(
                 "return_already_planned",
                 "This resident already has an outing ending at that time.",
                 resident,
             )
-        permission = connection.execute(
-            "SELECT id, type, short_place, expected_return_at FROM permissions WHERE id = ?",
-            (usable.permission_id,),
-        ).fetchone()
         outing = _open_permission_exit(
             connection,
-            permission=permission,
+            permission_id=usable.permission_id,
+            permission_type=usable.outing_type,
+            short_place=usable.place,
+            expected_return_at=usable.expected_return_at,
             resident_id=resident_id,
             account=account,
-            settings=settings,
+            settings=resident,
+            now=now,
             now_text=now_text,
             full_name=full_name,
         )

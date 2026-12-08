@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, Response
 
 from app.residents.home.routes import ResidentDep
 from app.residents.identity.documents import (
+    IdentityMetadata,
     IdentityUpload,
     download_name,
     load_identity_file,
@@ -31,19 +32,26 @@ def store_upload(
     uploaded_by: str,
 ) -> JSONResponse:
     now_text = clock.format_instant(clock.utc_now())
+    original_name = documents.display_filename(upload.filename, fallback="identity-document")
     created = save_identity_document(
         connection,
         resident_user_id=resident_user_id,
         content=upload.content,
         content_type=upload.content_type,
-        original_name=documents.display_filename(upload.filename, fallback="identity-document"),
+        original_name=original_name,
         kind=upload.kind,
         note=upload.note,
         uploaded_by=uploaded_by,
         now_text=now_text,
     )
-    meta = load_identity_metadata(connection, resident_user_id)
-    assert meta is not None
+    meta = IdentityMetadata(
+        kind=upload.kind,
+        note=upload.note,
+        original_name=original_name,
+        content_type=upload.content_type,
+        uploaded_at=now_text,
+        uploaded_by=uploaded_by,
+    )
     return JSONResponse(status_code=201 if created else 200, content=meta.as_dict())
 
 

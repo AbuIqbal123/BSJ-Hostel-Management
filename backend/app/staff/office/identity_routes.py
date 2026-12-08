@@ -10,8 +10,8 @@ from fastapi.responses import JSONResponse, Response
 from app.residents.identity.documents import (
     IdentityUpload,
     download_name,
-    load_identity_file,
-    load_identity_metadata,
+    load_identity_file_state,
+    load_identity_state,
     missing_document,
     read_identity_upload,
 )
@@ -57,8 +57,9 @@ def read_resident_identity_document(
     _account: OfficeDep,
     connection: ConnectionDep,
 ) -> dict:
-    _require_resident(connection, resident_id)
-    meta = load_identity_metadata(connection, resident_id)
+    exists, meta = load_identity_state(connection, resident_id)
+    if not exists:
+        raise ApiError(404, "not_found", _NOT_FOUND)
     if meta is None:
         raise missing_document()
     return meta.as_dict()
@@ -70,8 +71,9 @@ def download_resident_identity_document(
     _account: OfficeDep,
     connection: ConnectionDep,
 ) -> Response:
-    _require_resident(connection, resident_id)
-    loaded = load_identity_file(connection, resident_id)
+    exists, loaded = load_identity_file_state(connection, resident_id)
+    if not exists:
+        raise ApiError(404, "not_found", _NOT_FOUND)
     if loaded is None:
         raise missing_document()
     content, content_type = loaded

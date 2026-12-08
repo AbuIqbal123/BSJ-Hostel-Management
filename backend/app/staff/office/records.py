@@ -385,30 +385,37 @@ def list_rooms(
         )
         params.extend([needle, needle])
     where = f"WHERE {' AND '.join(filters)}" if filters else ""
-    total = connection.execute(
-        f"SELECT COUNT(*) AS n FROM rooms {where}",
-        params,
-    ).fetchone()["n"]
     rows = connection.execute(
         f"""
-        SELECT {', '.join(f'rooms.{column}' for column in ROOM_COLUMNS)}
-        FROM rooms
-        JOIN blocks ON blocks.id = rooms.block_id
-        {where}
-        ORDER BY
-          blocks.code COLLATE NOCASE,
-          CAST(rooms.number AS INTEGER),
-          rooms.number COLLATE NOCASE,
-          rooms.id
-        LIMIT ? OFFSET ?
+        WITH counted AS (
+          SELECT COUNT(*) AS _total
+          FROM rooms
+          {where}
+        ),
+        paged AS (
+          SELECT {', '.join(f'rooms.{column}' for column in ROOM_COLUMNS)}
+          FROM rooms
+          JOIN blocks ON blocks.id = rooms.block_id
+          {where}
+          ORDER BY
+            blocks.code COLLATE NOCASE,
+            CAST(rooms.number AS INTEGER),
+            rooms.number COLLATE NOCASE,
+            rooms.id
+          LIMIT ? OFFSET ?
+        )
+        SELECT counted._total, paged.*
+        FROM counted
+        LEFT JOIN paged ON 1=1
         """,
-        (*params, limit, offset),
+        (*params, *params, limit, offset),
     ).fetchall()
+    total = int(rows[0]["_total"]) if rows else 0
     return RoomPage(
-        total=int(total),
+        total=total,
         limit=limit,
         offset=offset,
-        items=[row_to_room(row) for row in rows],
+        items=[row_to_room(row) for row in rows if row["id"] is not None],
     )
 
 
@@ -620,31 +627,50 @@ def list_resident_accounts(
             """
         )
         params.extend([needle, needle, needle])
+    has_q = q is not None and bool(q.strip())
     where = " AND ".join(filters)
-    total = connection.execute(
-        f"""
-        SELECT COUNT(*) AS n
-        FROM residents
-        JOIN users ON users.id = residents.user_id
-        JOIN rooms ON rooms.id = residents.room_id
-        WHERE {where}
-        """,
-        params,
-    ).fetchone()["n"]
+    count_rooms_join = "JOIN rooms ON rooms.id = residents.room_id" if has_q else ""
     rows = connection.execute(
         f"""
-        {_RESIDENT_SELECT}
-        WHERE {where}
-        ORDER BY users.full_name COLLATE NOCASE, users.id
-        LIMIT ? OFFSET ?
+        WITH counted AS (
+          SELECT COUNT(*) AS _total
+          FROM residents
+          JOIN users ON users.id = residents.user_id
+          {count_rooms_join}
+          WHERE {where}
+        ),
+        paged AS (
+          SELECT
+            users.id,
+            users.full_name,
+            users.status,
+            residents.enrolment_number,
+            residents.course,
+            residents.room_id,
+            rooms.label AS room_label,
+            residents.phone,
+            residents.guardian_name,
+            residents.guardian_phone,
+            residents.presence
+          FROM residents
+          JOIN users ON users.id = residents.user_id
+          JOIN rooms ON rooms.id = residents.room_id
+          WHERE {where}
+          ORDER BY users.full_name COLLATE NOCASE, users.id
+          LIMIT ? OFFSET ?
+        )
+        SELECT counted._total, paged.*
+        FROM counted
+        LEFT JOIN paged ON 1=1
         """,
-        (*params, limit, offset),
+        (*params, *params, limit, offset),
     ).fetchall()
+    total = int(rows[0]["_total"]) if rows else 0
     return ResidentAccountPage(
-        total=int(total),
+        total=total,
         limit=limit,
         offset=offset,
-        items=[row_to_resident_account(row) for row in rows],
+        items=[row_to_resident_account(row) for row in rows if row["id"] is not None],
     )
 
 
@@ -781,27 +807,38 @@ def list_staff_accounts(
         )
         params.extend([needle, needle, needle])
     where = " AND ".join(filters)
-    total = connection.execute(
-        f"""
-        SELECT COUNT(*) AS n
-        FROM staff
-        JOIN users ON users.id = staff.user_id
-        WHERE {where}
-        """,
-        params,
-    ).fetchone()["n"]
     rows = connection.execute(
         f"""
-        {_STAFF_SELECT}
-        WHERE {where}
-        ORDER BY users.full_name COLLATE NOCASE, users.id
-        LIMIT ? OFFSET ?
+        WITH counted AS (
+          SELECT COUNT(*) AS _total
+          FROM staff
+          JOIN users ON users.id = staff.user_id
+          WHERE {where}
+        ),
+        paged AS (
+          SELECT
+            users.id,
+            users.full_name,
+            users.username,
+            users.role,
+            users.status,
+            staff.job_title
+          FROM staff
+          JOIN users ON users.id = staff.user_id
+          WHERE {where}
+          ORDER BY users.full_name COLLATE NOCASE, users.id
+          LIMIT ? OFFSET ?
+        )
+        SELECT counted._total, paged.*
+        FROM counted
+        LEFT JOIN paged ON 1=1
         """,
-        (*params, limit, offset),
+        (*params, *params, limit, offset),
     ).fetchall()
+    total = int(rows[0]["_total"]) if rows else 0
     return StaffPage(
-        total=int(total),
+        total=total,
         limit=limit,
         offset=offset,
-        items=[row_to_staff_account(row) for row in rows],
+        items=[row_to_staff_account(row) for row in rows if row["id"] is not None],
     )

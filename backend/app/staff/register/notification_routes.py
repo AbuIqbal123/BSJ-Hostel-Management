@@ -24,7 +24,7 @@ from app.shared.inbox import (
     mark_until,
     window_start,
 )
-from app.staff.register.records import event_exists, list_events, notifications_read_at, unread_count
+from app.staff.register.records import event_exists, list_events, unread_count
 from app.staff.register.routes import RegisterDep
 
 router = APIRouter(prefix="/api/v1/register", tags=["Register"])
@@ -102,6 +102,9 @@ def list_staff_notifications(
         filters=filters,
         extra=extra,
         limit=limit + 1,
+        mark=account.notifications_read_at,
+        inbox_filter=filter,
+        has_search_or_block=bool((q and q.strip()) or block_id),
     )
     page = rows[:limit]
     next_cursor = (
@@ -139,13 +142,23 @@ def mark_staff_notifications_read(
 ) -> Marked:
     now_text = clock.format_instant(clock.utc_now())
     until = mark_until(body, now_text)
-    marked = unread_count(connection, account.id, now_text, up_to=until)
-    if until > notifications_read_at(connection, account.id):
+    current_mark = account.notifications_read_at or ""
+    marked = unread_count(
+        connection, account.id, now_text, up_to=until, mark=current_mark
+    )
+    new_mark = current_mark
+    if until > current_mark:
         connection.execute(
             "UPDATE staff SET notifications_read_at = ? WHERE user_id = ?",
             (until, account.id),
         )
-    return Marked(marked=marked, unread_count=unread_count(connection, account.id, now_text))
+        new_mark = until
+    remaining = (
+        0
+        if until >= now_text
+        else unread_count(connection, account.id, now_text, mark=new_mark)
+    )
+    return Marked(marked=marked, unread_count=remaining)
 
 
 @router.post("/notifications/{notification_id}/read", response_model=UnreadCount)
@@ -165,4 +178,8 @@ def mark_staff_notification_read(
         """,
         (account.id, notification_id, now_text),
     )
-    return UnreadCount(unread_count=unread_count(connection, account.id, now_text))
+    return UnreadCount(
+        unread_count=unread_count(
+            connection, account.id, now_text, mark=account.notifications_read_at
+        )
+    )

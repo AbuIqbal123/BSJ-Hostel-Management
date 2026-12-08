@@ -9,12 +9,12 @@ from typing import Annotated, Literal, Self
 from fastapi import APIRouter, BackgroundTasks, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.residents.departure import end_residency, leave_message
+from app.residents.departure import end_residencies_batch, end_residency, leave_message
 from app.residents.guests.decisions import refresh_pending_guest_approvals_for_room
 from app.shared.page import PageDep
 from app.shared import clock, push
 from app.shared.audit import record_audit
-from app.shared.auth.accounts import end_access
+from app.shared.auth.accounts import revoke_live_sessions
 from app.shared.auth.roles import can_suspend
 from app.shared.auth.routes import ConnectionDep
 from app.shared.db import INTEGRITY_ERRORS
@@ -28,9 +28,6 @@ from app.staff.office.records import (
     list_resident_accounts,
     load_resident_account,
     new_hall_pass_token,
-    room_exists,
-    room_has_capacity,
-    room_is_active,
 )
 from app.staff.office.routes import OfficeDep
 
@@ -88,12 +85,15 @@ def _offboard_result(
     resident_id: str,
     actor_id: str,
     push_jobs: list[PushJob],
+    *,
+    actor_name: str | None = None,
 ) -> OffboardResult:
     refusal = end_residency(
         connection,
         resident_id,
         actor_user_id=actor_id,
         kind="provost",
+        actor_name=actor_name,
         push_jobs=push_jobs,
     )
     if refusal is None:
@@ -133,10 +133,35 @@ def admin_offboard_residents(
 ) -> OffboardBatch:
     _require_provost(account.role)
     jobs: list[PushJob] = []
-    results = [
-        _offboard_result(connection, resident_id, account.id, jobs)
-        for resident_id in body.resident_ids
-    ]
+    if len(body.resident_ids) == 1:
+        results = [
+            _offboard_result(
+                connection,
+                body.resident_ids[0],
+                account.id,
+                jobs,
+                actor_name=account.full_name,
+            )
+        ]
+    else:
+        outcomes = end_residencies_batch(
+            connection,
+            body.resident_ids,
+            actor_user_id=account.id,
+            actor_name=account.full_name,
+            push_jobs=jobs,
+        )
+        results = [
+            OffboardResult(id=resident_id, outcome="ok")
+            if refusal is None
+            else OffboardResult(
+                id=resident_id,
+                outcome="refused",
+                code=refusal.code,
+                message=leave_message("provost", refusal),
+            )
+            for resident_id, refusal in outcomes
+        ]
     background_tasks.add_task(push.dispatch, jobs)
     return OffboardBatch(results=results)
 
@@ -158,6 +183,7 @@ def admin_offboard_resident(
         connection,
         resident_id,
         actor_user_id=account.id,
+        actor_name=account.full_name,
         kind="provost",
         push_jobs=jobs,
     )
@@ -220,17 +246,36 @@ def admin_update_resident(
     if not changes:
         return current
 
+    new_room_label: str | None = None
     if "room_id" in changes:
         room_id = str(changes["room_id"])
-        if not room_exists(connection, room_id):
+        room_row = connection.execute(
+            """
+            SELECT
+              rooms.is_active,
+              rooms.bed_count,
+              rooms.label,
+              (
+                SELECT COUNT(*) FROM residents
+                WHERE room_id = rooms.id AND user_id IS NOT ?
+              ) AS taken
+            FROM rooms
+            WHERE rooms.id = ?
+            """,
+            (resident_id, room_id),
+        ).fetchone()
+        if room_row is None:
             raise ApiError(404, "not_found", "That record was not found.")
-        if not room_is_active(connection, room_id):
+        if int(room_row["is_active"]) != 1:
             raise ApiError(409, "room_inactive", _ROOM_INACTIVE)
-        if not room_has_capacity(connection, room_id, excluding_user_id=resident_id):
+        if int(room_row["taken"]) >= int(room_row["bed_count"]):
             raise ApiError(422, "validation_error", _ROOM_FULL)
+        new_room_label = str(room_row["label"])
 
     now_text = clock.format_instant(clock.utc_now())
     left_room_id = current.room_id if "room_id" in changes else None
+    new_status = changes.get("status")
+    suspending = new_status == "suspended" and current.status != "suspended"
     user_sets: list[str] = []
     user_values: list[object] = []
     resident_sets: list[str] = []
@@ -239,6 +284,8 @@ def admin_update_resident(
     if "status" in changes:
         user_sets.append("status = ?")
         user_values.append(changes["status"])
+    if suspending:
+        user_sets.append("token_version = token_version + 1")
     if "room_id" in changes:
         resident_sets.append("room_id = ?")
         resident_values.append(changes["room_id"])
@@ -253,19 +300,19 @@ def admin_update_resident(
         resident_values.append(changes["phone"])
 
     try:
-        if user_sets:
-            user_sets.append("updated_at = ?")
-            user_values.append(now_text)
-            connection.execute(
-                f"UPDATE users SET {', '.join(user_sets)} WHERE id = ?",
-                (*user_values, resident_id),
-            )
         if resident_sets:
             resident_sets.append("updated_at = ?")
             resident_values.append(now_text)
             connection.execute(
                 f"UPDATE residents SET {', '.join(resident_sets)} WHERE user_id = ?",
                 (*resident_values, resident_id),
+            )
+        if user_sets:
+            user_sets.append("updated_at = ?")
+            user_values.append(now_text)
+            connection.execute(
+                f"UPDATE users SET {', '.join(user_sets)} WHERE id = ?",
+                (*user_values, resident_id),
             )
     except INTEGRITY_ERRORS as exc:
         message = str(exc).lower()
@@ -294,9 +341,8 @@ def admin_update_resident(
             )
         background_tasks.add_task(push.dispatch, jobs)
 
-    new_status = changes.get("status")
-    if new_status == "suspended" and current.status != "suspended":
-        end_access(connection, resident_id, now_text)
+    if suspending:
+        revoke_live_sessions(connection, resident_id, now_text)
         action = "resident.suspended"
         summary = f"{account.full_name} suspended resident {current.full_name}."
     elif new_status == "active" and current.status == "suspended":
@@ -323,9 +369,10 @@ def admin_update_resident(
         summary,
         detail,
     )
-    updated = load_resident_account(connection, resident_id)
-    assert updated is not None
-    return updated
+    update_fields = dict(changes)
+    if new_room_label is not None:
+        update_fields["room_label"] = new_room_label
+    return current.model_copy(update=update_fields)
 
 
 @router.post("/residents/{resident_id}/hall-pass/reissue", response_model=HallPass)
@@ -334,19 +381,21 @@ def reissue_hall_pass(
     account: OfficeDep,
     connection: ConnectionDep,
 ) -> HallPass:
-    current = load_resident_account(connection, resident_id)
-    if current is None:
-        raise ApiError(404, "not_found", "That record was not found.")
     qr_payload = new_hall_pass_token()
     now_text = clock.format_instant(clock.utc_now())
-    connection.execute(
+    updated = connection.execute(
         """
         UPDATE residents
         SET qr_token = ?, updated_at = ?
         WHERE user_id = ?
+        RETURNING
+          (SELECT full_name FROM users WHERE id = residents.user_id) AS full_name,
+          (SELECT label FROM rooms WHERE id = residents.room_id) AS room_label
         """,
         (qr_payload, now_text, resident_id),
-    )
+    ).fetchone()
+    if updated is None:
+        raise ApiError(404, "not_found", "That record was not found.")
     record_audit(
         connection,
         now_text,
@@ -354,10 +403,10 @@ def reissue_hall_pass(
         "hall_pass.reissued",
         "hall_pass",
         resident_id,
-        f"{account.full_name} reissued the hall pass for {current.full_name}.",
+        f"{account.full_name} reissued the hall pass for {updated['full_name']}.",
     )
     return HallPass(
         qr_payload=qr_payload,
-        full_name=current.full_name,
-        room_label=current.room_label,
+        full_name=updated["full_name"],
+        room_label=updated["room_label"],
     )

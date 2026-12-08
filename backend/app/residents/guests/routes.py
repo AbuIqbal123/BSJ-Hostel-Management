@@ -24,9 +24,8 @@ from app.residents.guests.identity import (
     DECISION_REQUIRED,
     identity_file_response,
     identity_required,
-    identity_stored,
-    load_guest_identity,
-    load_guest_identity_file,
+    load_guest_identity_file_state,
+    load_guest_identity_state,
     missing_document,
     not_editable,
     save_guest_identity,
@@ -43,14 +42,14 @@ from app.residents.guests.records import (
     record_guest_stay,
 )
 from app.residents.home.routes import ResidentDep
-from app.residents.identity.documents import IdentityUpload, read_identity_upload
+from app.residents.identity.documents import IdentityMetadata, IdentityUpload, read_identity_upload
 from app.residents.notifications.records import (
     record_decision,
     record_roommate_decision,
     record_roommate_requests,
     request_push,
 )
-from app.shared import clock, push
+from app.shared import clock, documents, push
 from app.shared.auth.routes import ConnectionDep
 from app.shared.db import hall_settings
 from app.shared.errors import ApiError
@@ -104,6 +103,7 @@ def _validate_stay_window(
     start: str,
     end: str,
     today: str,
+    settings=None,
 ) -> None:
     if end < start:
         raise ApiError(
@@ -111,7 +111,8 @@ def _validate_stay_window(
             "validation_error",
             "The end date must be on or after the start date.",
         )
-    settings = hall_settings(connection)
+    if settings is None:
+        settings = hall_settings(connection)
     earliest = earliest_start_date(today, int(settings["guest_min_lead_days"]))
     if start < earliest:
         raise ApiError(
@@ -175,7 +176,32 @@ def submit_guest_stay(
     end = _parse_date(body.guest_end_date, field="guest_end_date")
     now = clock.utc_now()
     today = clock.hall_local_date(now)
-    _validate_stay_window(connection, start=start, end=end, today=today)
+    if end < start:
+        raise ApiError(
+            422,
+            "validation_error",
+            "The end date must be on or after the start date.",
+        )
+    context = connection.execute(
+        """
+        SELECT
+          h.guest_min_lead_days,
+          h.guest_max_inclusive_days,
+          EXISTS (
+            SELECT 1
+            FROM residents AS host
+            JOIN residents AS roommates
+              ON roommates.room_id = host.room_id
+             AND roommates.user_id <> host.user_id
+            JOIN users ON users.id = roommates.user_id
+            WHERE host.user_id = ? AND users.status = 'active'
+          ) AS has_roommate
+        FROM hall_settings AS h
+        WHERE h.id = 'hall'
+        """,
+        (account.id,),
+    ).fetchone()
+    _validate_stay_window(connection, start=start, end=end, today=today, settings=context)
     stay_id = str(uuid.uuid4())
     now_text = clock.format_instant(now)
     guest_name = body.guest_name.strip()
@@ -209,14 +235,39 @@ def submit_guest_stay(
         stay_id,
         f"{account.full_name} applied for a guest stay for {guest_name}.",
     )
-    stay = load_guest_stay(
-        connection,
-        stay_id,
+    has_roommate = bool(context["has_roommate"])
+    return GuestStayBody(
+        id=stay_id,
         host_resident_id=account.id,
-        today=today,
+        host_name=account.full_name,
+        host_room_label=account.room_label or "",
+        guest_name=guest_name,
+        relation=relation,
+        guest_start_date=start,
+        guest_end_date=end,
+        inclusive_days=inclusive_days(start, end),
+        reason=reason,
+        status="pending",
+        payment_status="unpaid",
+        payment_note=None,
+        bucket="pending",
+        decision_note=None,
+        decided_by=None,
+        decisions=[],
+        roommate_approval_required=has_roommate,
+        waiting_on_roommate=has_roommate,
+        waiting_on_provost=True,
+        arrived_recorded_by=None,
+        departed_recorded_by=None,
+        payment_evidence_original_name=None,
+        payment_evidence_content_type=None,
+        payment_evidence_uploaded_at=None,
+        payment_evidence_uploaded_by=None,
+        guest_identity_provided=False,
+        arrived_at=None,
+        departed_at=None,
+        created_at=now_text,
     )
-    assert stay is not None
-    return stay
 
 
 @router.get("/me/guest-stays/{guest_stay_id}", response_model=GuestStayBody)
@@ -248,10 +299,13 @@ def edit_guest_stay(
     row = connection.execute(
         """
         SELECT
-          id, host_resident_id, status, guest_name, relation, guest_start_date, guest_end_date,
-          reason, payment_status, arrived_at, departed_at
-        FROM guest_stays
-        WHERE id = ?
+          gs.id, gs.host_resident_id, gs.status, gs.guest_name, gs.relation,
+          gs.guest_start_date, gs.guest_end_date, gs.reason, gs.payment_status,
+          gs.arrived_at, gs.departed_at,
+          h.guest_min_lead_days, h.guest_max_inclusive_days
+        FROM guest_stays AS gs
+        CROSS JOIN hall_settings AS h
+        WHERE gs.id = ? AND h.id = 'hall'
         """,
         (guest_stay_id,),
     ).fetchone()
@@ -293,7 +347,7 @@ def edit_guest_stay(
         )
     start = _parse_date(body.guest_start_date or "", field="guest_start_date")
     end = _parse_date(body.guest_end_date or "", field="guest_end_date")
-    _validate_stay_window(connection, start=start, end=end, today=today)
+    _validate_stay_window(connection, start=start, end=end, today=today, settings=row)
 
     now_text = clock.format_instant(clock.utc_now())
     updated = connection.execute(
@@ -364,14 +418,9 @@ def cancel_guest_stay(
     account: ResidentDep,
     connection: ConnectionDep,
 ) -> GuestStayBody:
-    today = clock.hall_local_date(clock.utc_now())
-    row = connection.execute(
-        "SELECT host_resident_id FROM guest_stays WHERE id = ?",
-        (guest_stay_id,),
-    ).fetchone()
-    if row is None or row["host_resident_id"] != account.id:
-        raise ApiError(404, "not_found", "That record was not found.")
-    now_text = clock.format_instant(clock.utc_now())
+    now = clock.utc_now()
+    today = clock.hall_local_date(now)
+    now_text = clock.format_instant(now)
     # Cancelled rows must have no decision fields (database CHECK).
     updated = cancel_host_guest_stay(
         connection,
@@ -381,10 +430,11 @@ def cancel_guest_stay(
     )
     if updated is None:
         current = connection.execute(
-            "SELECT status, arrived_at FROM guest_stays WHERE id = ?",
+            "SELECT host_resident_id, status, arrived_at FROM guest_stays WHERE id = ?",
             (guest_stay_id,),
         ).fetchone()
-        assert current is not None
+        if current is None or current["host_resident_id"] != account.id:
+            raise ApiError(404, "not_found", "That record was not found.")
         if current["arrived_at"] is not None:
             raise ApiError(
                 409,
@@ -459,10 +509,13 @@ def _host_stay(connection, guest_stay_id: str, host_id: str):
     row = connection.execute(
         """
         SELECT
-          id, host_resident_id, status, arrived_at, departed_at,
-          guest_name, guest_start_date, guest_end_date
-        FROM guest_stays
-        WHERE id = ?
+          gs.id, gs.host_resident_id, gs.status, gs.arrived_at, gs.departed_at,
+          gs.guest_name, gs.guest_start_date, gs.guest_end_date,
+          doc.guest_stay_id IS NOT NULL AS has_blob
+        FROM guest_stays AS gs
+        LEFT JOIN guest_stay_identity_documents AS doc
+          ON doc.guest_stay_id = gs.id
+        WHERE gs.id = ?
         """,
         (guest_stay_id,),
     ).fetchone()
@@ -493,6 +546,7 @@ async def upload_guest_identity_document(
         upload=upload,
         uploaded_by=account.id,
         now_text=now_text,
+        existed=bool(row["has_blob"]),
     )
     if created and row["status"] == "pending":
         _announce_submitted(
@@ -507,8 +561,14 @@ async def upload_guest_identity_document(
             end=row["guest_end_date"],
             now_text=now_text,
         )
-    meta = load_guest_identity(connection, guest_stay_id)
-    assert meta is not None
+    meta = IdentityMetadata(
+        kind=upload.kind,
+        note=upload.note,
+        original_name=documents.display_filename(upload.filename, fallback="identity-document"),
+        content_type=upload.content_type,
+        uploaded_at=now_text,
+        uploaded_by=account.id,
+    )
     return JSONResponse(status_code=201 if created else 200, content=meta.as_dict())
 
 
@@ -518,8 +578,9 @@ def read_guest_identity_document(
     account: ResidentDep,
     connection: ConnectionDep,
 ) -> dict:
-    _host_stay(connection, guest_stay_id, account.id)
-    meta = load_guest_identity(connection, guest_stay_id)
+    host_id, meta = load_guest_identity_state(connection, guest_stay_id)
+    if host_id is None or host_id != account.id:
+        raise ApiError(404, "not_found", "That record was not found.")
     if meta is None:
         raise missing_document()
     return meta.as_dict()
@@ -531,8 +592,9 @@ def download_guest_identity_document(
     account: ResidentDep,
     connection: ConnectionDep,
 ) -> Response:
-    _host_stay(connection, guest_stay_id, account.id)
-    loaded = load_guest_identity_file(connection, guest_stay_id)
+    host_id, loaded = load_guest_identity_file_state(connection, guest_stay_id)
+    if host_id is None or host_id != account.id:
+        raise ApiError(404, "not_found", "That record was not found.")
     if loaded is None:
         raise missing_document()
     content, content_type = loaded
@@ -584,9 +646,12 @@ def decide_guest_stay_as_roommate(
           guest_stays.guest_name,
           guest_stays.guest_start_date,
           guest_stays.guest_end_date,
-          host.full_name AS host_name
+          host.full_name AS host_name,
+          doc.guest_stay_id IS NOT NULL AS has_identity
         FROM guest_stays
         JOIN users AS host ON host.id = guest_stays.host_resident_id
+        LEFT JOIN guest_stay_identity_documents AS doc
+          ON doc.guest_stay_id = guest_stays.id
         WHERE guest_stays.id = ?
         """,
         (guest_stay_id,),
@@ -598,7 +663,7 @@ def decide_guest_stay_as_roommate(
         raise ApiError(403, "forbidden", _NOT_ROOMMATE)
     if existing["status"] != "pending":
         raise ApiError(409, "not_pending", _pending_message(existing["status"]))
-    if not identity_stored(connection, guest_stay_id):
+    if not existing["has_identity"]:
         raise identity_required(DECISION_REQUIRED)
     try:
         status = apply_decision(
@@ -609,6 +674,8 @@ def decide_guest_stay_as_roommate(
             decision=body.decision,
             note=body.note,
             now_text=now_text,
+            host_resident_id=existing["host_resident_id"],
+            stay_status=existing["status"],
         )
     except GuestStayNotFoundError as exc:
         raise ApiError(404, "not_found", "That record was not found.") from exc

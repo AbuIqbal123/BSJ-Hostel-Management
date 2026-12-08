@@ -180,7 +180,7 @@ def list_notifications(
         where.append("notes.read_at IS NULL")
     elif filter == "needs_action":
         where.append(
-            f"(notes.kind = 'resident_late' AND outings.status = 'outside') OR {_OPEN_REQUEST}"
+            f"((notes.kind = 'resident_late' AND outings.status = 'outside') OR {_OPEN_REQUEST})"
         )
     if cursor:
         at, item_id = decode_cursor(cursor)
@@ -210,7 +210,8 @@ def mark_notifications_read(
 ) -> Marked:
     now_text = clock.format_instant(clock.utc_now())
     # Without up_to every unread row is marked, whatever its instant.
-    until = mark_until(body, now_text) if body is not None and body.up_to else "9999"
+    has_cutoff = body is not None and body.up_to is not None
+    until = mark_until(body, now_text) if has_cutoff else "9999"
     cursor = connection.execute(
         """
         UPDATE resident_notifications
@@ -219,7 +220,8 @@ def mark_notifications_read(
         """,
         (now_text, account.id, until),
     )
-    return Marked(marked=cursor.rowcount, unread_count=resident_unread_count(connection, account.id))
+    unread = resident_unread_count(connection, account.id) if has_cutoff else 0
+    return Marked(marked=cursor.rowcount, unread_count=unread)
 
 
 @router.post("/me/notifications/{notification_id}/read", response_model=UnreadCount)
@@ -229,14 +231,15 @@ def mark_notification_read(
     connection: ConnectionDep,
 ) -> UnreadCount:
     now_text = clock.format_instant(clock.utc_now())
-    row = connection.execute(
-        "SELECT 1 FROM resident_notifications WHERE id = ? AND resident_id = ?",
-        (notification_id, account.id),
+    updated = connection.execute(
+        """
+        UPDATE resident_notifications
+        SET read_at = COALESCE(read_at, ?)
+        WHERE id = ? AND resident_id = ?
+        RETURNING id
+        """,
+        (now_text, notification_id, account.id),
     ).fetchone()
-    if row is None:
+    if updated is None:
         raise ApiError(404, "not_found", "That record was not found.")
-    connection.execute(
-        "UPDATE resident_notifications SET read_at = ? WHERE id = ? AND read_at IS NULL",
-        (now_text, notification_id),
-    )
     return UnreadCount(unread_count=resident_unread_count(connection, account.id))

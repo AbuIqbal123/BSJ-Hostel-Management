@@ -161,6 +161,143 @@ def _activity_where(
     return where, params
 
 
+def _gate_activity_parts(
+    *,
+    q: str | None,
+    event: Literal["exit", "return", "guest_arrival", "guest_departure"] | None,
+    from_at: str | None,
+    to_at: str | None,
+    window: int | None,
+) -> tuple[str, list[object], str, list[object]]:
+    """Return (count_sql, count_params, page_union_sql, page_params)."""
+    from app.shared.like import like_contains
+
+    needle = like_contains(q.strip().lower()) if (q is not None and q.strip()) else None
+    specs = (
+        ("exit", "outings", "exited_at", False),
+        ("return", "outings", "returned_at", False),
+        ("guest_arrival", "guest_stays", "arrived_at", True),
+        ("guest_departure", "guest_stays", "departed_at", True),
+    )
+    active = [s for s in specs if event is None or s[0] == event]
+
+    count_parts: list[str] = []
+    count_params: list[object] = []
+    page_parts: list[str] = []
+    page_params: list[object] = []
+
+    for ev_name, table, ts_col, is_guest in active:
+        conds = [f"{table}.{ts_col} IS NOT NULL"]
+        b_params: list[object] = []
+        if from_at is not None:
+            conds.append(f"{table}.{ts_col} >= ?")
+            b_params.append(from_at)
+        if to_at is not None:
+            conds.append(f"{table}.{ts_col} <= ?")
+            b_params.append(to_at)
+        uid_col = "host_resident_id" if is_guest else "resident_id"
+        if needle is not None:
+            if is_guest:
+                conds.append(
+                    """(
+                      lower(guest_stays.guest_name) LIKE ? ESCAPE '\\'
+                      OR lower(u.full_name) LIKE ? ESCAPE '\\'
+                      OR lower(r.label) LIKE ? ESCAPE '\\'
+                    )"""
+                )
+                b_params.extend([needle, needle, needle])
+            else:
+                conds.append(
+                    """(
+                      lower(u.full_name) LIKE ? ESCAPE '\\'
+                      OR lower(r.label) LIKE ? ESCAPE '\\'
+                    )"""
+                )
+                b_params.extend([needle, needle])
+            joins_for_filter = (
+                f"JOIN users AS u ON u.id = {table}.{uid_col} "
+                f"JOIN residents AS res ON res.user_id = {table}.{uid_col} "
+                f"JOIN rooms AS r ON r.id = res.room_id"
+            )
+            where_sql = " AND ".join(conds)
+            count_parts.append(f"(SELECT COUNT(*) FROM {table} {joins_for_filter} WHERE {where_sql})")
+            count_params.extend(b_params)
+            if is_guest:
+                page_parts.append(
+                    f"""
+                    SELECT '{ev_name}' AS event, {table}.{ts_col} AS occurred_at,
+                           CAST(NULL AS TEXT) AS resident_name, CAST(NULL AS TEXT) AS room_label,
+                           guest_stays.guest_name AS guest_name,
+                           u.full_name AS host_name, r.label AS host_room_label,
+                           {table}.id AS source_id
+                    FROM {table} {joins_for_filter}
+                    WHERE {where_sql}
+                    """
+                )
+            else:
+                page_parts.append(
+                    f"""
+                    SELECT '{ev_name}' AS event, {table}.{ts_col} AS occurred_at,
+                           u.full_name AS resident_name, r.label AS room_label,
+                           CAST(NULL AS TEXT) AS guest_name,
+                           CAST(NULL AS TEXT) AS host_name, CAST(NULL AS TEXT) AS host_room_label,
+                           {table}.id AS source_id
+                    FROM {table} {joins_for_filter}
+                    WHERE {where_sql}
+                    """
+                )
+            page_params.extend(b_params)
+        else:
+            where_sql = " AND ".join(conds)
+            count_parts.append(f"(SELECT COUNT(*) FROM {table} WHERE {where_sql})")
+            count_params.extend(b_params)
+            # Tie-safe timestamp cutoff: keeps every tie at the k-th timestamp
+            # so the outer ORDER BY matches an unbounded union identically.
+            if window is not None and window > 0:
+                cutoff_sql = (
+                    f" AND {table}.{ts_col} >= COALESCE(("
+                    f"SELECT {ts_col} FROM {table} WHERE {where_sql} "
+                    f"ORDER BY {ts_col} DESC LIMIT 1 OFFSET ?), '')"
+                )
+                cutoff_params = [*b_params, window - 1]
+            else:
+                cutoff_sql = ""
+                cutoff_params = []
+            guest_expr = "guest_stays.guest_name" if is_guest else "CAST(NULL AS TEXT)"
+            is_g_val = "1" if is_guest else "0"
+            page_parts.append(
+                f"""
+                SELECT '{ev_name}' AS event, {table}.{ts_col} AS occurred_at,
+                       {table}.{uid_col} AS uid, {guest_expr} AS guest_name,
+                       {table}.id AS source_id, {is_g_val} AS is_guest
+                FROM {table}
+                WHERE {where_sql}{cutoff_sql}
+                """
+            )
+            page_params.extend(b_params)
+            page_params.extend(cutoff_params)
+
+    count_sql = " + ".join(count_parts)
+    if needle is not None:
+        page_union_sql = " UNION ALL ".join(page_parts)
+    else:
+        raw_union = " UNION ALL ".join(page_parts)
+        page_union_sql = f"""
+        SELECT ev.event, ev.occurred_at,
+               CASE WHEN ev.is_guest = 0 THEN u.full_name END AS resident_name,
+               CASE WHEN ev.is_guest = 0 THEN r.label END AS room_label,
+               ev.guest_name,
+               CASE WHEN ev.is_guest = 1 THEN u.full_name END AS host_name,
+               CASE WHEN ev.is_guest = 1 THEN r.label END AS host_room_label,
+               ev.source_id
+        FROM ({raw_union}) AS ev
+        JOIN users AS u ON u.id = ev.uid
+        JOIN residents AS res ON res.user_id = ev.uid
+        JOIN rooms AS r ON r.id = res.room_id
+        """
+    return count_sql, count_params, page_union_sql, page_params
+
+
 def list_gate_activity(
     connection: sqlite3.Connection,
     *,
@@ -171,20 +308,27 @@ def list_gate_activity(
     from_at: str | None = None,
     to_at: str | None = None,
 ) -> GateActivityPage:
-    where, params = _activity_where(q=q, event=event, from_at=from_at, to_at=to_at)
-    base = f"SELECT * FROM ({_GATE_ACTIVITY_UNION}) AS gate_activity {where}"
-    total = connection.execute(
-        f"SELECT COUNT(*) AS n FROM ({base})",
-        params,
-    ).fetchone()["n"]
+    window = limit + offset if (limit + offset) > 0 else 1
+    count_sql, count_params, page_union_sql, page_params = _gate_activity_parts(
+        q=q, event=event, from_at=from_at, to_at=to_at, window=window
+    )
     rows = connection.execute(
         f"""
-        {base}
-        ORDER BY occurred_at DESC, event, COALESCE(resident_name, guest_name), source_id
-        LIMIT ? OFFSET ?
+        WITH counted AS (
+          SELECT ({count_sql}) AS _total
+        ),
+        paged AS (
+          SELECT * FROM ({page_union_sql})
+          ORDER BY occurred_at DESC, event, COALESCE(resident_name, guest_name), source_id
+          LIMIT ? OFFSET ?
+        )
+        SELECT counted._total, paged.*
+        FROM counted
+        LEFT JOIN paged ON 1=1
         """,
-        (*params, limit, offset),
+        (*count_params, *page_params, limit, offset),
     ).fetchall()
+    total = int(rows[0]["_total"]) if rows else 0
     items = [
         GateActivityItem(
             event=row["event"],
@@ -196,6 +340,7 @@ def list_gate_activity(
             host_room_label=row["host_room_label"],
         )
         for row in rows
+        if row["event"] is not None
     ]
     return GateActivityPage(
         total=total,
@@ -219,15 +364,16 @@ def build_gate_activity_csv(
     from_at: str | None = None,
     to_at: str | None = None,
 ) -> str:
-    where, params = _activity_where(q=q, event=event, from_at=from_at, to_at=to_at)
-    base = f"SELECT * FROM ({_GATE_ACTIVITY_UNION}) AS gate_activity {where}"
+    _count_sql, _count_params, page_union_sql, page_params = _gate_activity_parts(
+        q=q, event=event, from_at=from_at, to_at=to_at, window=EXPORT_ROW_CAP
+    )
     rows = connection.execute(
         f"""
-        {base}
+        SELECT * FROM ({page_union_sql})
         ORDER BY occurred_at DESC, event, COALESCE(resident_name, guest_name), source_id
         LIMIT ?
         """,
-        (*params, EXPORT_ROW_CAP),
+        (*page_params, EXPORT_ROW_CAP),
     ).fetchall()
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=GATE_ACTIVITY_CSV_HEADER, lineterminator="\n")

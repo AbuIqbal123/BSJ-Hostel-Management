@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -16,15 +17,14 @@ from app.residents.guests.decisions import (
     cancel_unarrived_guest_stays,
     refresh_pending_guest_approvals_for_room,
 )
-from app.residents.identity.documents import clear_identity_document
 from app.residents.outings.transitions import move_outings
 from app.residents.permissions.transitions import move_permissions
 from app.shared import clock
-from app.shared.audit import record_audit
-from app.shared.auth.accounts import end_access
+from app.shared.audit import record_audit, record_audits
+from app.shared.auth.accounts import revoke_live_sessions
 from app.shared.auth.security import hash_password
 from app.shared.late_notices import purge_guest_evidence_blobs
-from app.shared.presence import move_presence
+from app.shared.presence import move_presence, move_presence_many
 from app.staff.office.records import FORMER_ROOM_ID, new_hall_pass_token
 
 LeaveKind = Literal["self", "provost"]
@@ -64,11 +64,25 @@ def end_residency(
     *,
     actor_user_id: str,
     kind: LeaveKind,
+    actor_name: str | None = None,
     push_jobs: list | None = None,
 ) -> LeaveRefusal | None:
     row = connection.execute(
         """
-        SELECT users.full_name AS full_name, residents.room_id AS room_id, residents.presence AS presence
+        SELECT
+          users.full_name AS full_name,
+          residents.room_id AS room_id,
+          residents.presence AS presence,
+          EXISTS (
+            SELECT 1 FROM outings
+            WHERE outings.resident_id = residents.user_id AND outings.status = 'outside'
+          ) AS has_outside_outing,
+          EXISTS (
+            SELECT 1 FROM guest_stays
+            WHERE guest_stays.host_resident_id = residents.user_id
+              AND guest_stays.arrived_at IS NOT NULL
+              AND guest_stays.departed_at IS NULL
+          ) AS has_guest_in_hall
         FROM residents
         JOIN users ON users.id = residents.user_id
         WHERE residents.user_id = ?
@@ -79,27 +93,9 @@ def end_residency(
         return LeaveRefusal("not_found", "missing")
     if row["room_id"] == FORMER_ROOM_ID:
         return None
-    if row["presence"] == "outside":
+    if row["presence"] == "outside" or row["has_outside_outing"]:
         return LeaveRefusal("account_in_use", "outside")
-    outside = connection.execute(
-        """
-        SELECT 1 FROM outings
-        WHERE resident_id = ? AND status = 'outside'
-        """,
-        (resident_id,),
-    ).fetchone()
-    if outside is not None:
-        return LeaveRefusal("account_in_use", "outside")
-    guest = connection.execute(
-        """
-        SELECT 1 FROM guest_stays
-        WHERE host_resident_id = ?
-          AND arrived_at IS NOT NULL
-          AND departed_at IS NULL
-        """,
-        (resident_id,),
-    ).fetchone()
-    if guest is not None:
+    if row["has_guest_in_hall"]:
         return LeaveRefusal("account_in_use", "guest_in_hall")
 
     now_text = clock.format_instant(clock.utc_now())
@@ -124,7 +120,7 @@ def end_residency(
         host_resident_id=resident_id,
         updated_at=now_text,
     )
-    end_access(connection, resident_id, now_text)
+    revoke_live_sessions(connection, resident_id, now_text)
     _former_room(connection)
     retired = f"deleted-{resident_id}"
     connection.execute(
@@ -135,6 +131,7 @@ def end_residency(
           full_name = 'Deleted account',
           password_hash = ?,
           status = 'suspended',
+          token_version = token_version + 1,
           updated_at = ?
         WHERE id = ?
         """,
@@ -151,6 +148,12 @@ def end_residency(
           guardian_phone = '+910000000000',
           phone = NULL,
           qr_token = ?,
+          identity_document_kind = NULL,
+          identity_document_note = NULL,
+          identity_document_original_name = NULL,
+          identity_document_content_type = NULL,
+          identity_document_uploaded_at = NULL,
+          identity_document_uploaded_by = NULL,
           updated_at = ?
         WHERE user_id = ?
         """,
@@ -169,7 +172,10 @@ def end_residency(
         to_presence="inside",
         updated_at=now_text,
     )
-    clear_identity_document(connection, resident_id)
+    connection.execute(
+        "DELETE FROM resident_identity_documents WHERE resident_user_id = ?",
+        (resident_id,),
+    )
     purge_guest_evidence_blobs(
         connection,
         now_text=now_text,
@@ -189,13 +195,15 @@ def end_residency(
         summary = "The resident deleted her account."
         entity = "person"
     else:
-        actor = connection.execute(
-            "SELECT full_name FROM users WHERE id = ?",
-            (actor_user_id,),
-        ).fetchone()
-        actor_name = actor["full_name"]
+        resolved_actor_name = actor_name
+        if resolved_actor_name is None:
+            actor = connection.execute(
+                "SELECT full_name FROM users WHERE id = ?",
+                (actor_user_id,),
+            ).fetchone()
+            resolved_actor_name = actor["full_name"]
         action = "resident.offboarded"
-        summary = f"{actor_name} offboarded resident {row['full_name']}."
+        summary = f"{resolved_actor_name} offboarded resident {row['full_name']}."
         entity = "resident"
     record_audit(
         connection,
@@ -209,16 +217,191 @@ def end_residency(
     return None
 
 
+def end_residencies_batch(
+    connection: sqlite3.Connection,
+    resident_ids: Sequence[str],
+    *,
+    actor_user_id: str,
+    actor_name: str,
+    push_jobs: list | None = None,
+) -> list[tuple[str, LeaveRefusal | None]]:
+    """Batch-offboard multiple residents in O(1) SQL queries, preserving input order."""
+    if not resident_ids:
+        return []
+    unique_ids = list(dict.fromkeys(resident_ids))
+    by_id: dict[str, sqlite3.Row] = {}
+    for start in range(0, len(unique_ids), 100):
+        chunk = unique_ids[start : start + 100]
+        marks = ", ".join("?" for _ in chunk)
+        rows = connection.execute(
+            f"""
+            SELECT
+              residents.user_id,
+              users.full_name AS full_name,
+              residents.room_id AS room_id,
+              residents.presence AS presence,
+              EXISTS (
+                SELECT 1 FROM outings
+                WHERE outings.resident_id = residents.user_id AND outings.status = 'outside'
+              ) AS has_outside_outing,
+              EXISTS (
+                SELECT 1 FROM guest_stays
+                WHERE guest_stays.host_resident_id = residents.user_id
+                  AND guest_stays.arrived_at IS NOT NULL
+                  AND guest_stays.departed_at IS NULL
+              ) AS has_guest_in_hall
+            FROM residents
+            JOIN users ON users.id = residents.user_id
+            WHERE residents.user_id IN ({marks})
+            """,
+            chunk,
+        ).fetchall()
+        for row in rows:
+            by_id[row["user_id"]] = row
+
+    outcomes: list[tuple[str, LeaveRefusal | None]] = []
+    eligible: list[str] = []
+    seen_eligible: set[str] = set()
+    for resident_id in resident_ids:
+        row = by_id.get(resident_id)
+        if row is None:
+            outcomes.append((resident_id, LeaveRefusal("not_found", "missing")))
+            continue
+        if row["room_id"] == FORMER_ROOM_ID:
+            outcomes.append((resident_id, None))
+            continue
+        if row["presence"] == "outside" or row["has_outside_outing"]:
+            outcomes.append((resident_id, LeaveRefusal("account_in_use", "outside")))
+            continue
+        if row["has_guest_in_hall"]:
+            outcomes.append((resident_id, LeaveRefusal("account_in_use", "guest_in_hall")))
+            continue
+        outcomes.append((resident_id, None))
+        if resident_id not in seen_eligible:
+            seen_eligible.add(resident_id)
+            eligible.append(resident_id)
+
+    if not eligible:
+        return outcomes
+
+    now_text = clock.format_instant(clock.utc_now())
+    move_outings(
+        connection,
+        from_statuses=("planned",),
+        to_status="cancelled",
+        updated_at=now_text,
+        resident_ids=eligible,
+        fields={"cancelled_at": now_text},
+    )
+    move_permissions(
+        connection,
+        from_statuses=("pending", "approved"),
+        to_status="cancelled",
+        updated_at=now_text,
+        resident_ids=eligible,
+    )
+    cancel_unarrived_guest_stays(
+        connection,
+        host_resident_ids=eligible,
+        updated_at=now_text,
+    )
+    _former_room(connection)
+    retired_hash = hash_password(secrets.token_urlsafe(32))
+    for start in range(0, len(eligible), 100):
+        chunk = eligible[start : start + 100]
+        marks = ", ".join("?" for _ in chunk)
+        connection.execute(
+            f"""
+            UPDATE sessions
+            SET revoked_at = ?
+            WHERE user_id IN ({marks}) AND revoked_at IS NULL
+            """,
+            [now_text, *chunk],
+        )
+        connection.execute(
+            f"""
+            UPDATE users
+            SET
+              username = 'deleted-' || id,
+              full_name = 'Deleted account',
+              password_hash = ?,
+              status = 'suspended',
+              token_version = token_version + 1,
+              updated_at = ?
+            WHERE id IN ({marks})
+            """,
+            [retired_hash, now_text, *chunk],
+        )
+        connection.execute(
+            f"""
+            UPDATE residents
+            SET
+              enrolment_number = 'deleted-' || user_id,
+              course = NULL,
+              room_id = ?,
+              guardian_name = 'Deleted',
+              guardian_phone = '+910000000000',
+              phone = NULL,
+              qr_token = 'bsj:v1:' || lower(hex(randomblob(24))),
+              identity_document_kind = NULL,
+              identity_document_note = NULL,
+              identity_document_original_name = NULL,
+              identity_document_content_type = NULL,
+              identity_document_uploaded_at = NULL,
+              identity_document_uploaded_by = NULL,
+              updated_at = ?
+            WHERE user_id IN ({marks})
+            """,
+            [FORMER_ROOM_ID, now_text, *chunk],
+        )
+        connection.execute(
+            f"DELETE FROM resident_identity_documents WHERE resident_user_id IN ({marks})",
+            chunk,
+        )
+    move_presence_many(
+        connection,
+        from_presence="inside",
+        to_presence="inside",
+        updated_at=now_text,
+        user_ids=eligible,
+    )
+    purge_guest_evidence_blobs(
+        connection,
+        now_text=now_text,
+        host_resident_ids=eligible,
+    )
+    distinct_rooms = list(dict.fromkeys(by_id[rid]["room_id"] for rid in eligible))
+    for room_id in distinct_rooms:
+        jobs = refresh_pending_guest_approvals_for_room(
+            connection,
+            room_id=room_id,
+            now_text=now_text,
+            trigger_actor_user_id=actor_user_id,
+            trigger_reason="a roommate was offboarded",
+        )
+        if push_jobs is not None:
+            push_jobs.extend(jobs)
+    record_audits(
+        connection,
+        [
+            (
+                now_text,
+                actor_user_id,
+                "resident.offboarded",
+                "resident",
+                rid,
+                f"{actor_name} offboarded resident {by_id[rid]['full_name']}.",
+            )
+            for rid in eligible
+        ],
+    )
+    return outcomes
+
+
 def _former_room(connection: sqlite3.Connection) -> None:
-    existing = connection.execute(
-        "SELECT id FROM rooms WHERE id = ?",
-        (FORMER_ROOM_ID,),
-    ).fetchone()
-    if existing is not None:
-        return
     connection.execute(
         """
-        INSERT INTO rooms (id, block_id, number, label, bed_count, is_active)
+        INSERT OR IGNORE INTO rooms (id, block_id, number, label, bed_count, is_active)
         VALUES (?, ?, 'former', 'Utility-former', 100000, 0)
         """,
         (FORMER_ROOM_ID, _UTILITY_BLOCK_ID),

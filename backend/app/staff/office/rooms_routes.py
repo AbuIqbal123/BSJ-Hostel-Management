@@ -20,9 +20,7 @@ from app.staff.office.records import (
     RoomPage,
     RoomUpdate,
     list_rooms,
-    load_block,
-    load_room,
-    residents_in_room,
+    row_to_room,
 )
 from app.staff.office.routes import OfficeDep
 
@@ -60,21 +58,19 @@ def create_room(
             "Number is required.",
             field="number",
         )
-    block = load_block(connection, body.block_id)
-    if block is None:
-        raise ApiError(404, "not_found", "That record was not found.")
-    label = f"{block.code}-{number}"
     room_id = str(uuid.uuid4())
     now_text = clock.format_instant(clock.utc_now())
     try:
-        connection.execute(
+        inserted = connection.execute(
             """
-            INSERT INTO rooms (
-              id, block_id, number, label, bed_count, is_active
-            ) VALUES (?, ?, ?, ?, ?, 1)
+            INSERT INTO rooms (id, block_id, number, label, bed_count, is_active)
+            SELECT ?, blocks.id, ?, blocks.code || '-' || ?, blocks.beds_per_room, 1
+            FROM blocks
+            WHERE blocks.id = ?
+            RETURNING id, block_id, number, label, bed_count, is_active
             """,
-            (room_id, body.block_id, number, label, block.beds_per_room),
-        )
+            (room_id, number, number, body.block_id),
+        ).fetchone()
     except INTEGRITY_ERRORS as exc:
         message = str(exc).lower()
         if "rooms_block_number" in message or "unique" in message or "rooms_label" in message:
@@ -84,6 +80,8 @@ def create_room(
                 "That number is already used in the block.",
             ) from exc
         raise
+    if inserted is None:
+        raise ApiError(404, "not_found", "That record was not found.")
     record_audit(
         connection,
         now_text,
@@ -91,11 +89,9 @@ def create_room(
         "room.created",
         "room",
         room_id,
-        f"{account.full_name} created room {label}.",
+        f"{account.full_name} created room {inserted['label']}.",
     )
-    created = load_room(connection, room_id)
-    assert created is not None
-    return created
+    return row_to_room(inserted)
 
 
 @router.patch("/rooms/{room_id}", response_model=Room)
@@ -105,9 +101,21 @@ def update_room(
     account: OfficeDep,
     connection: ConnectionDep,
 ) -> Room:
-    current = load_room(connection, room_id)
-    if current is None:
+    row = connection.execute(
+        """
+        SELECT
+          r.id, r.block_id, r.number, r.label, r.bed_count, r.is_active,
+          b.code AS block_code,
+          (SELECT COUNT(*) FROM residents res WHERE res.room_id = r.id) AS resident_count
+        FROM rooms AS r
+        JOIN blocks AS b ON b.id = r.block_id
+        WHERE r.id = ?
+        """,
+        (room_id,),
+    ).fetchone()
+    if row is None:
         raise ApiError(404, "not_found", "That record was not found.")
+    current = row_to_room(row)
 
     changes: dict[str, object] = {}
     for field_name in body.model_fields_set:
@@ -136,7 +144,8 @@ def update_room(
     if not changes:
         return current
 
-    if changes.get("status") == "inactive" and residents_in_room(connection, room_id) > 0:
+    resident_count = int(row["resident_count"])
+    if changes.get("status") == "inactive" and resident_count > 0:
         raise ApiError(
             409,
             "room_in_use",
@@ -145,7 +154,7 @@ def update_room(
 
     if "bed_count" in changes:
         bed_count = int(changes["bed_count"])  # type: ignore[arg-type]
-        if bed_count < residents_in_room(connection, room_id):
+        if bed_count < resident_count:
             raise ApiError(
                 409,
                 "room_in_use",
@@ -154,9 +163,7 @@ def update_room(
 
     new_number = str(changes["number"]) if "number" in changes else current.number
     if "number" in changes:
-        block = load_block(connection, current.block_id)
-        assert block is not None
-        changes["label"] = f"{block.code}-{new_number}"
+        changes["label"] = f"{row['block_code']}-{new_number}"
 
     assignments: list[str] = []
     values: list[object] = []
@@ -201,6 +208,4 @@ def update_room(
         f"{account.full_name} updated room {changes.get('label', current.label)}.",
         detail,
     )
-    updated = load_room(connection, room_id)
-    assert updated is not None
-    return updated
+    return current.model_copy(update=changes)

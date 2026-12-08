@@ -8,6 +8,7 @@ idempotent confirm) is refused before any row changes.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 
 
 class PresenceRefused(Exception):
@@ -63,3 +64,35 @@ def move_presence(
             (to_presence, updated_at, from_presence, key),
         ).fetchall()
     )
+
+
+def move_presence_many(
+    connection: sqlite3.Connection,
+    *,
+    from_presence: str,
+    to_presence: str,
+    updated_at: str,
+    user_ids: Sequence[str],
+) -> list[sqlite3.Row]:
+    """Batch compare-and-set presence update for multiple residents."""
+    if (from_presence, to_presence) not in _ALLOWED:
+        raise PresenceRefused(from_presence, to_presence)
+    ids = list(user_ids)
+    if not ids:
+        return []
+    moved: list[sqlite3.Row] = []
+    for start in range(0, len(ids), 100):
+        chunk = ids[start : start + 100]
+        marks = ", ".join("?" for _ in chunk)
+        moved.extend(
+            connection.execute(
+                f"""
+                UPDATE residents
+                SET presence = ?, updated_at = ?
+                WHERE presence = ? AND user_id IN ({marks})
+                RETURNING user_id, presence
+                """,
+                [to_presence, updated_at, from_presence, *chunk],
+            ).fetchall()
+        )
+    return moved

@@ -12,18 +12,16 @@ from app.shared.page import PageDep
 from app.shared import clock
 from app.shared.auth.roles import RESIDENT, require_roles
 from app.shared.auth.routes import Account, ConnectionDep
-from app.shared.db import hall_settings
 from app.shared.inbox import decode_cursor, encode_cursor
 from app.residents.outings.records import OutingBody, UpcomingOuting, expire_passed_plans, load_current_outing, load_open_outing_rows, load_upcoming_outings, ordinary_window_is_open
-from app.residents.outings.usable import load_approved_permission_rows
-from app.residents.permissions.records import PermissionBody, expire_passed_permissions
+from app.residents.permissions.records import PermissionBody, expire_passed_permissions, permission_from_row
 from app.residents.home.records import (
     HistoryEvent,
     HistoryItem,
     HistoryKind,
-    active_permission,
     hall_pass_outing_type,
     history_items,
+    load_live_permission_rows,
     recent_history,
 )
 
@@ -86,32 +84,63 @@ ResidentDep = Annotated[Account, Depends(resident_account)]
 @router.get("/me/home", response_model=ResidentHome)
 def resident_home(account: ResidentDep, connection: ConnectionDep) -> ResidentHome:
     now = clock.utc_now()
-    settings = hall_settings(connection)
-    counts = connection.execute(
+    summary = connection.execute(
         """
         SELECT
-          (SELECT COUNT(*) FROM permissions WHERE resident_id = ?) AS permissions_requested,
-          (SELECT COUNT(*) FROM permissions
-            WHERE resident_id = ? AND status = 'rejected') AS permissions_rejected,
-          (SELECT COUNT(*) FROM outings
-            WHERE resident_id = ? AND type = 'ordinary' AND returned_at IS NOT NULL)
-            AS ordinary_returns,
-          (SELECT COUNT(*) FROM outings
-            WHERE resident_id = ? AND type = 'late_night' AND returned_at IS NOT NULL)
-            AS late_night_returns,
-          (SELECT COUNT(*) FROM outings
-            WHERE resident_id = ? AND type = 'home_going' AND returned_at IS NOT NULL)
-            AS home_going_returns,
-          (SELECT COUNT(*) FROM guest_stays WHERE host_resident_id = ?) AS guest_stays
+          hall_settings.hall_name,
+          hall_settings.permission_lead_minutes,
+          hall_settings.summer_outing_start,
+          hall_settings.summer_outing_end,
+          hall_settings.winter_outing_start,
+          hall_settings.winter_outing_end,
+          hall_settings.summer_season_start,
+          hall_settings.winter_season_start,
+          perm_counts.permissions_requested,
+          perm_counts.permissions_rejected,
+          outing_counts.ordinary_returns,
+          outing_counts.late_night_returns,
+          outing_counts.home_going_returns,
+          guest_counts.guest_stays,
+          unread_counts.unread
+        FROM hall_settings
+        CROSS JOIN (
+          SELECT
+            COUNT(*) AS permissions_requested,
+            COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0)
+              AS permissions_rejected
+          FROM permissions
+          WHERE resident_id = ?
+        ) AS perm_counts
+        CROSS JOIN (
+          SELECT
+            COUNT(*) AS _total_returned,
+            COALESCE(SUM(CASE WHEN type = 'ordinary' THEN 1 ELSE 0 END), 0)
+              AS ordinary_returns,
+            COALESCE(SUM(CASE WHEN type = 'late_night' THEN 1 ELSE 0 END), 0)
+              AS late_night_returns,
+            COALESCE(SUM(CASE WHEN type = 'home_going' THEN 1 ELSE 0 END), 0)
+              AS home_going_returns
+          FROM outings
+          WHERE resident_id = ? AND returned_at IS NOT NULL
+        ) AS outing_counts
+        CROSS JOIN (
+          SELECT COUNT(*) AS guest_stays
+          FROM guest_stays
+          WHERE host_resident_id = ?
+        ) AS guest_counts
+        CROSS JOIN (
+          SELECT COUNT(*) AS unread
+          FROM resident_notifications
+          WHERE resident_id = ? AND read_at IS NULL
+        ) AS unread_counts
+        WHERE hall_settings.id = 'hall'
         """,
-        (account.id, account.id, account.id, account.id, account.id, account.id),
+        (account.id, account.id, account.id, account.id),
     ).fetchone()
-    unread = connection.execute(
-        "SELECT COUNT(*) FROM resident_notifications WHERE resident_id = ? AND read_at IS NULL",
-        (account.id,),
-    ).fetchone()[0]
+    unread = int(summary["unread"])
     open_rows = load_open_outing_rows(connection, account.id)
-    approved_rows = load_approved_permission_rows(connection, account.id)
+    live_permissions = load_live_permission_rows(connection, account.id)
+    approved_rows = [row for row in live_permissions if row["status"] == "approved"]
     return ResidentHome(
         resident=HomeResident(
             full_name=account.full_name,
@@ -120,34 +149,34 @@ def resident_home(account: ResidentDep, connection: ConnectionDep) -> ResidentHo
             room_label=account.room_label or "",
             block_name=account.block_name or "",
             presence=account.presence or "inside",
-            hall_name=str(settings["hall_name"]),
-            permissions_requested=int(counts["permissions_requested"]),
-            permissions_rejected=int(counts["permissions_rejected"]),
-            ordinary_returns=int(counts["ordinary_returns"]),
-            late_night_returns=int(counts["late_night_returns"]),
-            home_going_returns=int(counts["home_going_returns"]),
-            guest_stays=int(counts["guest_stays"]),
+            hall_name=str(summary["hall_name"]),
+            permissions_requested=int(summary["permissions_requested"]),
+            permissions_rejected=int(summary["permissions_rejected"]),
+            ordinary_returns=int(summary["ordinary_returns"]),
+            late_night_returns=int(summary["late_night_returns"]),
+            home_going_returns=int(summary["home_going_returns"]),
+            guest_stays=int(summary["guest_stays"]),
         ),
         ordinary_outing_active=ordinary_window_is_open(connection, account.id, now, rows=open_rows),
         ordinary_hours=OrdinaryHours(
-            summer_outing_start=str(settings["summer_outing_start"]),
-            summer_outing_end=str(settings["summer_outing_end"]),
-            winter_outing_start=str(settings["winter_outing_start"]),
-            winter_outing_end=str(settings["winter_outing_end"]),
-            summer_season_start=str(settings["summer_season_start"]),
-            winter_season_start=str(settings["winter_season_start"]),
+            summer_outing_start=str(summary["summer_outing_start"]),
+            summer_outing_end=str(summary["summer_outing_end"]),
+            winter_outing_start=str(summary["winter_outing_start"]),
+            winter_outing_end=str(summary["winter_outing_end"]),
+            summer_season_start=str(summary["summer_season_start"]),
+            winter_season_start=str(summary["winter_season_start"]),
         ),
         hall_pass_outing_type=hall_pass_outing_type(
             connection,
             account.id,
             now,
-            settings=settings,
+            settings=summary,
             outing_rows=open_rows,
             permission_rows=approved_rows,
         ),
         current_outing=load_current_outing(connection, account.id, now, rows=open_rows),
         upcoming_outings=load_upcoming_outings(connection, account.id, now, rows=open_rows),
-        active_permission=active_permission(connection, account.id),
+        active_permission=permission_from_row(live_permissions[0]) if live_permissions else None,
         recent_history=recent_history(connection, account.id),
         notifications_unread=unread > 0,
         notifications_unread_count=unread,

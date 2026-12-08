@@ -142,15 +142,21 @@ def decision_summary(
         )
         for row in rows
     )
+    required_roommates = active_roommate_user_ids(connection, host_resident_id)
     pending = status == "pending"
+    approved_roommates = {
+        item.actor_user_id
+        for item in decisions
+        if item.role == "roommate" and item.decision == "approved"
+    }
+    has_provost_approval = any(
+        item.role == "provost" and item.decision == "approved" for item in decisions
+    )
     return DecisionSummary(
         decisions=decisions,
-        roommate_approval_required=bool(
-            active_roommate_user_ids(connection, host_resident_id)
-        ),
-        waiting_on_roommate=pending
-        and not _roommates_have_approved(connection, guest_stay_id, host_resident_id),
-        waiting_on_provost=pending and _approving_provost(connection, guest_stay_id) is None,
+        roommate_approval_required=bool(required_roommates),
+        waiting_on_roommate=pending and not (set(required_roommates) <= approved_roommates),
+        waiting_on_provost=pending and not has_provost_approval,
     )
 
 
@@ -183,32 +189,35 @@ def apply_decision(
     decision: str,
     note: str | None,
     now_text: str,
+    host_resident_id: str | None = None,
+    stay_status: str | None = None,
 ) -> StayStatus:
     """Append one decision and move the stay when the required yeses or a no are in."""
-    stay = connection.execute(
-        """
-        SELECT host_resident_id, status
-        FROM guest_stays
-        WHERE id = ?
-        """,
-        (guest_stay_id,),
-    ).fetchone()
-    if stay is None:
-        raise GuestStayNotFoundError("That guest stay was not found.")
-    host_resident_id, status = stay[0], stay[1]
+    if host_resident_id is None or stay_status is None:
+        stay = connection.execute(
+            """
+            SELECT host_resident_id, status
+            FROM guest_stays
+            WHERE id = ?
+            """,
+            (guest_stay_id,),
+        ).fetchone()
+        if stay is None:
+            raise GuestStayNotFoundError("That guest stay was not found.")
+        host_resident_id, status = stay[0], stay[1]
+    else:
+        status = stay_status
     if status != "pending":
         raise StayNotPendingError("Only a pending guest stay can be decided.")
-    if _already_decided(connection, guest_stay_id, actor_user_id, role):
-        raise DuplicateDecisionError(
-            "This person already recorded a decision for this stay in this role."
-        )
     stored_note = _clean_note(note)
     try:
-        connection.execute(
+        inserted = connection.execute(
             """
             INSERT INTO guest_stay_decisions (
               id, guest_stay_id, actor_user_id, role, decision, note, decided_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (guest_stay_id, actor_user_id, role) DO NOTHING
+            RETURNING id
             """,
             (
                 str(uuid.uuid4()),
@@ -219,22 +228,47 @@ def apply_decision(
                 stored_note,
                 now_text,
             ),
-        )
+        ).fetchone()
     except INTEGRITY_ERRORS as exc:
         if _already_decided(connection, guest_stay_id, actor_user_id, role):
             raise DuplicateDecisionError(
                 "This person already recorded a decision for this stay in this role."
             ) from exc
         raise
+    if inserted is None:
+        raise DuplicateDecisionError(
+            "This person already recorded a decision for this stay in this role."
+        )
     if decision == "rejected":
         _reject(connection, guest_stay_id, role, actor_user_id, stored_note, now_text)
         return "rejected"
-    provost = _approving_provost(connection, guest_stay_id)
-    if provost is not None and _roommates_have_approved(
-        connection, guest_stay_id, host_resident_id
-    ):
-        _mark_approved(connection, guest_stay_id, provost[0], provost[1], now_text)
-        return "approved"
+    state_rows = connection.execute(
+        """
+        SELECT 'provost' AS kind, actor_user_id AS id, note, decided_at
+        FROM guest_stay_decisions
+        WHERE guest_stay_id = ? AND role = 'provost' AND decision = 'approved'
+        UNION ALL
+        SELECT 'roommate_approved', actor_user_id, NULL, NULL
+        FROM guest_stay_decisions
+        WHERE guest_stay_id = ? AND role = 'roommate' AND decision = 'approved'
+        UNION ALL
+        SELECT 'roommate_required', roommates.user_id, NULL, NULL
+        FROM residents AS host
+        JOIN residents AS roommates
+          ON roommates.room_id = host.room_id AND roommates.user_id <> host.user_id
+        JOIN users ON users.id = roommates.user_id
+        WHERE host.user_id = ? AND users.status = 'active'
+        """,
+        (guest_stay_id, guest_stay_id, host_resident_id),
+    ).fetchall()
+    provost_rows = [r for r in state_rows if r[0] == "provost"]
+    if provost_rows:
+        provost = min(provost_rows, key=lambda r: (r[3] or "", r[1]))
+        required = {r[1] for r in state_rows if r[0] == "roommate_required"}
+        approved = {r[1] for r in state_rows if r[0] == "roommate_approved"}
+        if required <= approved:
+            _mark_approved(connection, guest_stay_id, provost[1], provost[2], now_text)
+            return "approved"
     return "pending"
 
 
@@ -359,6 +393,7 @@ def move_guest_stays(
     updated_at: str,
     guest_stay_id: str | None = None,
     host_resident_id: str | None = None,
+    host_resident_ids: Sequence[str] | None = None,
     require_arrived: bool = False,
     require_not_arrived: bool = False,
     require_not_departed: bool = False,
@@ -366,8 +401,8 @@ def move_guest_stays(
     fields: Mapping[str, object] | None = None,
 ) -> list[sqlite3.Row]:
     """Set status where the stay is still one of from_statuses."""
-    if guest_stay_id is None and host_resident_id is None:
-        raise ValueError("guest_stay_id or host_resident_id")
+    if guest_stay_id is None and host_resident_id is None and host_resident_ids is None:
+        raise ValueError("guest_stay_id, host_resident_id, or host_resident_ids")
     match: list[tuple[str, object]] = []
     if guest_stay_id is not None:
         match.append(("id = ?", guest_stay_id))
@@ -392,6 +427,11 @@ def move_guest_stays(
         to_status=to_status,
         updated_at=updated_at,
         match=match,
+        match_in=(
+            ("host_resident_id", host_resident_ids)
+            if host_resident_ids is not None
+            else None
+        ),
         conditions=conditions,
         fields=fields,
     )
@@ -447,12 +487,14 @@ def cancel_host_guest_stay(
 def cancel_unarrived_guest_stays(
     connection: sqlite3.Connection,
     *,
-    host_resident_id: str,
+    host_resident_id: str | None = None,
+    host_resident_ids: Sequence[str] | None = None,
     updated_at: str,
 ) -> None:
     move_guest_stays(
         connection,
         host_resident_id=host_resident_id,
+        host_resident_ids=host_resident_ids,
         from_statuses=("pending", "approved"),
         to_status="cancelled",
         updated_at=updated_at,
@@ -501,7 +543,7 @@ def refresh_pending_guest_approvals_for_room(
     for the caller to dispatch after commit.
     """
     from app.residents.guests.records import record_guest_stay
-    from app.residents.notifications.records import record_decision, record_roommate_requests
+    from app.residents.notifications.records import _guest_quieter, record_decision
     from app.shared.push import PushJob
 
     stays = connection.execute(
@@ -520,61 +562,79 @@ def refresh_pending_guest_approvals_for_room(
         """,
         (room_id,),
     ).fetchall()
+    if not stays:
+        return []
+    room_resident_ids = {
+        row[0]
+        for row in connection.execute(
+            """
+            SELECT residents.user_id
+            FROM residents
+            JOIN users ON users.id = residents.user_id
+            WHERE residents.room_id = ? AND users.status = 'active'
+            """,
+            (room_id,),
+        ).fetchall()
+    }
+    stay_ids = [stay[0] for stay in stays]
+    provost_by_stay: dict[str, tuple[str, str, str | None, str]] = {}
+    roommate_decisions_by_stay: dict[str, set[str]] = {}
+    for start in range(0, len(stay_ids), 100):
+        chunk = stay_ids[start : start + 100]
+        placeholders = ", ".join("?" for _ in chunk)
+        decision_rows = connection.execute(
+            f"""
+            SELECT d.guest_stay_id, d.role, d.actor_user_id, d.decision, d.note, d.decided_at,
+                   u.full_name AS actor_name
+            FROM guest_stay_decisions AS d
+            LEFT JOIN users AS u ON u.id = d.actor_user_id
+            WHERE d.guest_stay_id IN ({placeholders})
+            """,
+            chunk,
+        ).fetchall()
+        for row in decision_rows:
+            sid, row_role, actor_id, row_decision, row_note, row_decided_at, actor_name = (
+                row[0],
+                row[1],
+                row[2],
+                row[3],
+                row[4],
+                row[5],
+                row[6],
+            )
+            if row_role == "provost" and row_decision == "approved":
+                cand = (
+                    row_decided_at or "",
+                    actor_id,
+                    row_note,
+                    actor_name or "the Hall Office",
+                )
+                prev = provost_by_stay.get(sid)
+                if prev is None or (cand[0], cand[1]) < (prev[0], prev[1]):
+                    provost_by_stay[sid] = cand
+            elif row_role == "roommate":
+                roommate_decisions_by_stay.setdefault(sid, set()).add(actor_id)
+
     jobs: list[PushJob] = []
+    pending_roommate_notices: list[tuple[tuple, str]] = []
+    stay_by_id = {stay[0]: stay for stay in stays}
+
     for stay in stays:
-        provost = _approving_provost(connection, stay["id"])
+        stay_id, host_id, guest_name = stay[0], stay[1], stay[2]
+        provost = provost_by_stay.get(stay_id)
         if provost is None:
             continue
-        required_roommates = set(active_roommate_user_ids(connection, stay["host_resident_id"]))
-        decided_roommates = {
-            row[0]
-            for row in connection.execute(
-                """
-                SELECT actor_user_id
-                FROM guest_stay_decisions
-                WHERE guest_stay_id = ?
-                  AND role = 'roommate'
-                """,
-                (stay["id"],),
-            ).fetchall()
-        }
+        required_roommates = room_resident_ids - {host_id}
+        decided_roommates = roommate_decisions_by_stay.get(stay_id, set())
         missing_roommates = sorted(required_roommates - decided_roommates)
         if missing_roommates:
-            jobs.extend(
-                record_roommate_requests(
-                    connection,
-                    record_id=stay["id"],
-                    roommate_user_ids=[
-                        roommate_id
-                        for roommate_id in missing_roommates
-                        if connection.execute(
-                            """
-                            SELECT 1
-                            FROM resident_notifications
-                            WHERE kind = 'guest_stay_roommate_requested'
-                              AND record_id = ?
-                              AND resident_id = ?
-                              AND actor_user_id = ''
-                            """,
-                            (stay["id"], roommate_id),
-                        ).fetchone()
-                        is None
-                    ],
-                    guest_name=stay["guest_name"],
-                    guest_start_date=stay["guest_start_date"],
-                    guest_end_date=stay["guest_end_date"],
-                    now_text=now_text,
-                )
-            )
+            for roommate_id in missing_roommates:
+                pending_roommate_notices.append((stay, roommate_id))
             continue
-        if not _mark_approved(connection, stay["id"], provost[0], provost[1], now_text):
+        _decided_at, provost_id, provost_note, by_name = provost
+        if not _mark_approved(connection, stay_id, provost_id, provost_note, now_text):
             continue
-        provost_name = connection.execute(
-            "SELECT full_name FROM users WHERE id = ?",
-            (provost[0],),
-        ).fetchone()
-        by_name = provost_name[0] if provost_name is not None else "the Hall Office"
-        audit_actor = trigger_actor_user_id or provost[0]
+        audit_actor = trigger_actor_user_id or provost_id
         reason_tail = (
             f" after {trigger_reason}."
             if trigger_reason is not None and trigger_reason.strip()
@@ -585,20 +645,56 @@ def refresh_pending_guest_approvals_for_room(
             now_text,
             audit_actor,
             "guest_stay.approved",
-            stay["id"],
-            f"{by_name} approved a guest stay for {stay['guest_name']}{reason_tail}",
+            stay_id,
+            f"{by_name} approved a guest stay for {guest_name}{reason_tail}",
         )
         jobs.append(
             record_decision(
                 connection,
                 kind="guest_stay_decided",
-                record_id=stay["id"],
-                resident_id=stay["host_resident_id"],
+                record_id=stay_id,
+                resident_id=host_id,
                 decision="approved",
                 now_text=now_text,
-                what=f"guest stay for {stay['guest_name']}",
+                what=f"guest stay for {guest_name}",
                 noun="guest stay",
                 by_name=by_name,
             )
         )
+
+    if pending_roommate_notices:
+        sentence = "Your roommate has requested a guest stay"
+        for start in range(0, len(pending_roommate_notices), 100):
+            chunk = pending_roommate_notices[start : start + 100]
+            placeholders = ", ".join(
+                "(?, ?, 'guest_stay_roommate_requested', ?, '', NULL, ?)" for _ in chunk
+            )
+            params: list[object] = []
+            for stay, roommate_id in chunk:
+                params.extend((str(uuid.uuid4()), roommate_id, stay[0], now_text))
+            inserted = connection.execute(
+                f"""
+                INSERT INTO resident_notifications (
+                  id, resident_id, kind, record_id, actor_user_id, decision, created_at
+                ) VALUES {placeholders}
+                ON CONFLICT (kind, record_id, resident_id, actor_user_id) DO NOTHING
+                RETURNING id, record_id, resident_id
+                """,
+                params,
+            ).fetchall()
+            for ret in inserted:
+                notice_id, ret_stay_id, roommate_id = ret[0], ret[1], ret[2]
+                stay = stay_by_id[ret_stay_id]
+                jobs.append(
+                    PushJob(
+                        title=sentence,
+                        body=sentence,
+                        subtitle=_guest_quieter(stay[2], stay[3], stay[4]),
+                        kind="guest_stay_roommate_requested",
+                        record_id=stay[0],
+                        resident_id=roommate_id,
+                        notification_id=notice_id,
+                        user_ids=(roommate_id,),
+                    )
+                )
     return jobs

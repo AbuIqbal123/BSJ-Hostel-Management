@@ -33,14 +33,17 @@ def move_status(
     to_status: str,
     updated_at: str,
     match: Sequence[tuple[str, object]] = (),
+    match_in: tuple[str, Sequence[object]] | None = None,
     conditions: Sequence[str] = (),
+    condition_params: Sequence[object] = (),
     fields: Mapping[str, object] | None = None,
 ) -> list[sqlite3.Row]:
     """Set status where the row is still one of from_statuses.
 
     `match` is (SQL condition with one `?`, value) pairs, in WHERE order.
-    `conditions` are fixed SQL fragments with no parameters. Both come from
-    the calling module, never from a request.
+    `match_in` is an optional `(column, values)` tuple for chunked `IN (...)`.
+    `conditions` are fixed SQL fragments with optional `condition_params`.
+    Both come from the calling module, never from a request.
     """
     sources = tuple(from_statuses)
     if not sources:
@@ -52,24 +55,46 @@ def move_status(
     if set(assignments) - set(settable):
         raise ValueError("unknown column")
     set_sql = ["status = ?", "updated_at = ?"]
-    params: list[object] = [to_status, updated_at]
+    base_params: list[object] = [to_status, updated_at]
     for name in sorted(assignments):
         set_sql.append(f"{name} = ?")
-        params.append(assignments[name])
+        base_params.append(assignments[name])
     where = [f"status IN ({', '.join('?' for _ in sources)})"]
-    params.extend(sources)
+    base_params.extend(sources)
     for condition, value in match:
         where.append(condition)
-        params.append(value)
+        base_params.append(value)
     where.extend(conditions)
-    return list(
-        connection.execute(
-            f"""
-            UPDATE {table}
-            SET {", ".join(set_sql)}
-            WHERE {" AND ".join(where)}
-            RETURNING {returning}
-            """,
-            params,
-        ).fetchall()
-    )
+    base_params.extend(condition_params)
+    if match_in is None:
+        return list(
+            connection.execute(
+                f"""
+                UPDATE {table}
+                SET {", ".join(set_sql)}
+                WHERE {" AND ".join(where)}
+                RETURNING {returning}
+                """,
+                base_params,
+            ).fetchall()
+        )
+    column, raw_values = match_in
+    values = list(raw_values)
+    if not values:
+        return []
+    moved: list[sqlite3.Row] = []
+    for start in range(0, len(values), 100):
+        chunk = values[start : start + 100]
+        marks = ", ".join("?" for _ in chunk)
+        moved.extend(
+            connection.execute(
+                f"""
+                UPDATE {table}
+                SET {", ".join(set_sql)}
+                WHERE {" AND ".join([*where, f"{column} IN ({marks})"])}
+                RETURNING {returning}
+                """,
+                [*base_params, *chunk],
+            ).fetchall()
+        )
+    return moved

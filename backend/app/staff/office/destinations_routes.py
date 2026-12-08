@@ -66,7 +66,7 @@ def create_destination(
         )
     except INTEGRITY_ERRORS as exc:
         message = str(exc).lower()
-        if "destinations_one_active_other" in message:
+        if "destinations.is_other" in message or "destinations_one_active_other" in message:
             raise ApiError(409, "other_exists", _OTHER_EXISTS) from exc
         if "destinations_name" in message or "unique" in message:
             raise ApiError(409, "duplicate_destination", _DUPLICATE) from exc
@@ -81,9 +81,12 @@ def create_destination(
         destination_id,
         f"{account.full_name} created destination {name}.",
     )
-    created = load_destination(connection, destination_id)
-    assert created is not None
-    return created
+    return Destination(
+        id=destination_id,
+        name=name,
+        source=body.source,
+        status="active",
+    )
 
 
 @router.patch("/destinations/{destination_id}", response_model=Destination)
@@ -130,8 +133,12 @@ def update_destination(
     will_be_active = (
         changes["status"] == "active" if "status" in changes else current.status == "active"
     )
-    if will_be_other and will_be_active and active_other_exists(
-        connection, excluding_id=destination_id
+    was_active_other = current.source == "custom" and current.status == "active"
+    if (
+        not was_active_other
+        and will_be_other
+        and will_be_active
+        and active_other_exists(connection, excluding_id=destination_id)
     ):
         raise ApiError(409, "other_exists", _OTHER_EXISTS)
 
@@ -155,7 +162,7 @@ def update_destination(
         )
     except INTEGRITY_ERRORS as exc:
         message = str(exc).lower()
-        if "destinations_one_active_other" in message:
+        if "destinations.is_other" in message or "destinations_one_active_other" in message:
             raise ApiError(409, "other_exists", _OTHER_EXISTS) from exc
         if "destinations_name" in message or "unique" in message:
             raise ApiError(409, "duplicate_destination", _DUPLICATE) from exc
@@ -176,6 +183,4 @@ def update_destination(
         f"{account.full_name} updated destination {changes.get('name', current.name)}.",
         detail,
     )
-    updated = load_destination(connection, destination_id)
-    assert updated is not None
-    return updated
+    return current.model_copy(update=changes)

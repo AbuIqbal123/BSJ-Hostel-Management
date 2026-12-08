@@ -55,9 +55,10 @@ def save_guest_identity(
     upload: IdentityUpload,
     uploaded_by: str,
     now_text: str,
+    existed: bool | None = None,
 ) -> bool:
     """Upsert the blob and the stay metadata. True when no blob was stored yet."""
-    existed = identity_stored(connection, guest_stay_id)
+    was_stored = existed if existed is not None else identity_stored(connection, guest_stay_id)
     original_name = documents.display_filename(upload.filename, fallback="identity-document")
     connection.execute(
         """
@@ -93,47 +94,81 @@ def save_guest_identity(
             guest_stay_id,
         ),
     )
-    return not existed
+    return not was_stored
+
+
+def load_guest_identity_state(
+    connection: sqlite3.Connection, guest_stay_id: str
+) -> tuple[str | None, IdentityMetadata | None]:
+    """Return (host_resident_id_or_None, metadata_or_None) in one query."""
+    row = connection.execute(
+        """
+        SELECT
+          gs.host_resident_id,
+          gs.guest_identity_kind,
+          gs.guest_identity_note,
+          gs.guest_identity_original_name,
+          gs.guest_identity_content_type,
+          gs.guest_identity_uploaded_at,
+          gs.guest_identity_uploaded_by,
+          d.guest_stay_id AS blob_stay_id
+        FROM guest_stays AS gs
+        LEFT JOIN guest_stay_identity_documents AS d
+          ON d.guest_stay_id = gs.id
+        WHERE gs.id = ?
+        """,
+        (guest_stay_id,),
+    ).fetchone()
+    if row is None:
+        return None, None
+    if row["blob_stay_id"] is None:
+        return row["host_resident_id"], None
+    return row["host_resident_id"], metadata_from_row(row, "guest_identity_")
 
 
 def load_guest_identity(
     connection: sqlite3.Connection, guest_stay_id: str
 ) -> IdentityMetadata | None:
     """Metadata when the blob row exists. None when the document is missing."""
-    if not identity_stored(connection, guest_stay_id):
-        return None
+    _host_id, meta = load_guest_identity_state(connection, guest_stay_id)
+    return meta
+
+
+def load_guest_identity_file_state(
+    connection: sqlite3.Connection, guest_stay_id: str
+) -> tuple[str | None, tuple[bytes, str] | None]:
+    """Return (host_resident_id_or_None, (content_bytes, content_type) | None) in one query."""
     row = connection.execute(
         """
         SELECT
-          guest_identity_kind,
-          guest_identity_note,
-          guest_identity_original_name,
-          guest_identity_content_type,
-          guest_identity_uploaded_at,
-          guest_identity_uploaded_by
-        FROM guest_stays
-        WHERE id = ?
+          gs.host_resident_id,
+          d.content,
+          gs.guest_identity_kind,
+          gs.guest_identity_note,
+          gs.guest_identity_original_name,
+          gs.guest_identity_content_type,
+          gs.guest_identity_uploaded_at,
+          gs.guest_identity_uploaded_by
+        FROM guest_stays AS gs
+        LEFT JOIN guest_stay_identity_documents AS d
+          ON d.guest_stay_id = gs.id
+        WHERE gs.id = ?
         """,
         (guest_stay_id,),
     ).fetchone()
-    return metadata_from_row(row, "guest_identity_")
+    if row is None:
+        return None, None
+    meta = metadata_from_row(row, "guest_identity_") if row["content"] is not None else None
+    if meta is None:
+        return row["host_resident_id"], None
+    return row["host_resident_id"], (documents.stored_bytes(row["content"]), meta.content_type)
 
 
 def load_guest_identity_file(
     connection: sqlite3.Connection, guest_stay_id: str
 ) -> tuple[bytes, str] | None:
-    blob = connection.execute(
-        """
-        SELECT content
-        FROM guest_stay_identity_documents
-        WHERE guest_stay_id = ?
-        """,
-        (guest_stay_id,),
-    ).fetchone()
-    meta = load_guest_identity(connection, guest_stay_id)
-    if blob is None or meta is None:
-        return None
-    return documents.stored_bytes(blob["content"]), meta.content_type
+    _host_id, loaded = load_guest_identity_file_state(connection, guest_stay_id)
+    return loaded
 
 
 def download_name(guest_stay_id: str, content_type: str) -> str:

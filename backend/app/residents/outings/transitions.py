@@ -41,13 +41,14 @@ def move_outings(
     updated_at: str,
     outing_id: str | None = None,
     resident_id: str | None = None,
+    resident_ids: Sequence[str] | None = None,
     before_column: str | None = None,
     before_instant: str | None = None,
     fields: Mapping[str, object] | None = None,
 ) -> list[sqlite3.Row]:
     """Set status where the row is still one of from_statuses."""
-    if outing_id is None and resident_id is None:
-        raise ValueError("outing_id or resident_id")
+    if outing_id is None and resident_id is None and resident_ids is None:
+        raise ValueError("outing_id, resident_id, or resident_ids")
     if (before_column is None) != (before_instant is None):
         raise ValueError("before_column and before_instant are set together")
     if before_column is not None and before_column not in _BEFORE:
@@ -69,5 +70,6 @@ def move_outings(
         to_status=to_status,
         updated_at=updated_at,
         match=match,
+        match_in=("resident_id", resident_ids) if resident_ids is not None else None,
         fields=fields,
     )

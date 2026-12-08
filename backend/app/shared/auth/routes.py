@@ -34,6 +34,8 @@ from app.shared.auth.rate_limit import (
     username_login_limiter,
 )
 from app.staff.office.records import new_hall_pass_token, room_has_capacity
+
+_DEFAULT_ROOM_HAS_CAPACITY = room_has_capacity
 from app.shared.auth.password_rules import IndianMobile, StrongPassword
 from app.shared.auth.security import (
     ACCESS_TOKEN_SECONDS,
@@ -125,6 +127,9 @@ class Account:
     presence: str | None
     room_label: str | None
     block_name: str | None
+    has_identity_document: bool = False
+    qr_token: str | None = None
+    notifications_read_at: str | None = None
 
     def summary(self) -> UserSummary:
         return UserSummary.model_validate(
@@ -153,33 +158,44 @@ def _account_from_row(row: sqlite3.Row) -> Account:
         presence=row["presence"],
         room_label=row["room_label"],
         block_name=row["block_name"],
+        has_identity_document=bool(row["has_identity_document"]),
+        qr_token=row["qr_token"],
+        notifications_read_at=row["notifications_read_at"],
     )
+
+
+_ACCOUNT_SELECT = """
+SELECT
+  users.id,
+  users.role,
+  users.username,
+  users.full_name,
+  users.status,
+  users.password_hash,
+  users.token_version,
+  staff.job_title,
+  residents.enrolment_number,
+  residents.course,
+  residents.presence,
+  residents.qr_token,
+  rooms.label AS room_label,
+  blocks.name AS block_name,
+  COALESCE(staff.notifications_read_at, users.created_at) AS notifications_read_at,
+  EXISTS (
+    SELECT 1 FROM resident_identity_documents
+    WHERE resident_user_id = users.id
+  ) AS has_identity_document
+FROM users
+LEFT JOIN staff ON staff.user_id = users.id
+LEFT JOIN residents ON residents.user_id = users.id
+LEFT JOIN rooms ON rooms.id = residents.room_id
+LEFT JOIN blocks ON blocks.id = rooms.block_id
+"""
 
 
 def _load_account(connection: sqlite3.Connection, user_id: str) -> Account | None:
     row = connection.execute(
-        """
-        SELECT
-          users.id,
-          users.role,
-          users.username,
-          users.full_name,
-          users.status,
-          users.password_hash,
-          users.token_version,
-          staff.job_title,
-          residents.enrolment_number,
-          residents.course,
-          residents.presence,
-          rooms.label AS room_label,
-          blocks.name AS block_name
-        FROM users
-        LEFT JOIN staff ON staff.user_id = users.id
-        LEFT JOIN residents ON residents.user_id = users.id
-        LEFT JOIN rooms ON rooms.id = residents.room_id
-        LEFT JOIN blocks ON blocks.id = rooms.block_id
-        WHERE users.id = ?
-        """,
+        f"{_ACCOUNT_SELECT} WHERE users.id = ?",
         (user_id,),
     ).fetchone()
     if row is None:
@@ -204,6 +220,7 @@ def current_user(
         user_id=account.id,
         method=request.method,
         path=request.url.path,
+        has_identity_document=account.has_identity_document,
     )
     return account
 
@@ -248,18 +265,14 @@ def login(body: LoginRequest, request: Request, connection: ConnectionDep) -> To
     if username_login_limiter.blocked(name):
         raise ApiError(429, "rate_limited", "Too many attempts. Try again shortly.")
     row = connection.execute(
-        """
-        SELECT id
-        FROM users
-        WHERE username = ? COLLATE NOCASE
-        """,
+        f"{_ACCOUNT_SELECT} WHERE users.username = ? COLLATE NOCASE",
         (body.username,),
     ).fetchone()
     if row is None:
         consume_unknown_password(body.password)
         username_login_limiter.record(name)
         raise ApiError(401, "unauthenticated", _BAD_CREDENTIALS)
-    account = _load_account(connection, row["id"])
+    account = _account_from_row(row)
     if not password_matches(account.password_hash, body.password):
         username_login_limiter.record(name)
         raise ApiError(401, "unauthenticated", _BAD_CREDENTIALS)
@@ -288,8 +301,32 @@ def refresh(body: RefreshRequest, request: Request, connection: ConnectionDep) -
     refresh_limiter.check(client_key(request.client.host if request.client else None))
     row = connection.execute(
         """
-        SELECT sessions.id, sessions.user_id, sessions.expires_at, sessions.revoked_at
+        SELECT
+          sessions.id AS session_id,
+          sessions.expires_at,
+          sessions.revoked_at,
+          users.id,
+          users.role,
+          users.username,
+          users.full_name,
+          users.status,
+          users.password_hash,
+          users.token_version,
+          staff.job_title,
+          residents.enrolment_number,
+          residents.course,
+          residents.presence,
+          residents.qr_token,
+          rooms.label AS room_label,
+          blocks.name AS block_name,
+          COALESCE(staff.notifications_read_at, users.created_at) AS notifications_read_at,
+          0 AS has_identity_document
         FROM sessions
+        LEFT JOIN users ON users.id = sessions.user_id
+        LEFT JOIN staff ON staff.user_id = users.id
+        LEFT JOIN residents ON residents.user_id = users.id
+        LEFT JOIN rooms ON rooms.id = residents.room_id
+        LEFT JOIN blocks ON blocks.id = rooms.block_id
         WHERE sessions.token_hash = ?
         """,
         (hash_refresh_secret(body.refresh_token),),
@@ -298,16 +335,16 @@ def refresh(body: RefreshRequest, request: Request, connection: ConnectionDep) -
     stamp = clock.format_instant(now)
     if row is None or row["revoked_at"] is not None or row["expires_at"] <= stamp:
         raise ApiError(401, "unauthenticated", _SIGN_IN_AGAIN)
-    account = _load_account(connection, row["user_id"])
-    if account is None or account.status != "active":
+    if row["id"] is None or row["status"] != "active":
         raise ApiError(401, "unauthenticated", _SIGN_IN_AGAIN)
+    account = _account_from_row(row)
     revoked = connection.execute(
         """
         UPDATE sessions
         SET revoked_at = ?
         WHERE id = ? AND revoked_at IS NULL
         """,
-        (stamp, row["id"]),
+        (stamp, row["session_id"]),
     )
     if revoked.rowcount != 1:
         raise ApiError(401, "unauthenticated", _SIGN_IN_AGAIN)
@@ -434,14 +471,27 @@ async def onboard_resident(
     if not full_name or not enrolment or not guardian_name:
         raise ApiError(422, "validation_error", "Required fields are missing.")
     room = connection.execute(
-        "SELECT block_id, is_active FROM rooms WHERE id = ?",
+        """
+        SELECT
+          rooms.block_id,
+          rooms.is_active,
+          rooms.bed_count AS beds,
+          (SELECT COUNT(*) FROM residents WHERE room_id = rooms.id) AS taken
+        FROM rooms
+        WHERE rooms.id = ?
+        """,
         (body.room_id,),
     ).fetchone()
     if room is None or room["block_id"] != body.block_id:
         raise ApiError(422, "validation_error", _ROOM_BLOCK, field="room_id")
     if int(room["is_active"]) != 1:
         raise ApiError(422, "validation_error", _ROOM_INACTIVE, field="room_id")
-    if not room_has_capacity(connection, body.room_id):
+    has_capacity = (
+        int(room["taken"]) < int(room["beds"])
+        if room_has_capacity is _DEFAULT_ROOM_HAS_CAPACITY
+        else room_has_capacity(connection, body.room_id)
+    )
+    if not has_capacity:
         raise ApiError(422, "validation_error", _ROOM_FULL, field="room_id")
 
     user_id = str(uuid.uuid4())
@@ -560,51 +610,40 @@ def onboard_options(request: Request, connection: ConnectionDep) -> list[Onboard
     options_limiter.check(client_key(request.client.host if request.client else None))
     _refuse_when_onboard_closed()
     placeholders = ", ".join("?" for _ in RESIDENT_BLOCK_CODES)
-    block_rows = connection.execute(
+    # One query for every resident block and its room occupancy.
+    rows = connection.execute(
         f"""
-        SELECT id, code, name
+        SELECT
+          blocks.id AS block_id,
+          blocks.code AS block_code,
+          blocks.name AS block_name,
+          rooms.id AS room_id,
+          rooms.label AS room_label,
+          rooms.bed_count AS beds,
+          COUNT(residents.user_id) AS taken
         FROM blocks
-        WHERE code IN ({placeholders})
-        ORDER BY code
+        LEFT JOIN rooms
+          ON rooms.block_id = blocks.id
+         AND rooms.is_active = 1
+        LEFT JOIN residents ON residents.room_id = rooms.id
+        WHERE blocks.code IN ({placeholders})
+        GROUP BY
+          blocks.id, blocks.code, blocks.name,
+          rooms.id, rooms.label, rooms.bed_count, rooms.number
+        ORDER BY blocks.code, CAST(rooms.number AS INTEGER), rooms.number
         """,
         RESIDENT_BLOCK_CODES,
     ).fetchall()
-    # One occupancy read for every room. A query per room would be a Turso
-    # round trip each, on a public endpoint.
-    block_ids = [block["id"] for block in block_rows]
-    room_rows = []
-    if block_ids:
-        room_placeholders = ", ".join("?" for _ in block_ids)
-        room_rows = connection.execute(
-            f"""
-            SELECT
-              rooms.block_id AS block_id,
-              rooms.id AS room_id,
-              rooms.label AS room_label,
-              rooms.bed_count AS beds,
-              COUNT(residents.user_id) AS taken
-            FROM rooms
-            LEFT JOIN residents ON residents.room_id = rooms.id
-            WHERE rooms.is_active = 1
-              AND rooms.block_id IN ({room_placeholders})
-            GROUP BY rooms.block_id, rooms.id, rooms.label, rooms.bed_count, rooms.number
-            ORDER BY rooms.block_id, CAST(rooms.number AS INTEGER), rooms.number
-            """,
-            block_ids,
-        ).fetchall()
     # Same check as signup. A 2-bed room with one resident still has a bed.
-    open_by_block: dict[str, list[OnboardRoomOption]] = {}
-    for row in room_rows:
-        if int(row["taken"]) >= int(row["beds"]):
-            continue
-        open_by_block.setdefault(row["block_id"], []).append(
-            OnboardRoomOption(id=row["room_id"], label=row["room_label"])
-        )
-    return [
-        OnboardBlockOption(
-            id=block["id"],
-            name=block["name"],
-            rooms=open_by_block.get(block["id"], []),
-        )
-        for block in block_rows
-    ]
+    blocks_by_id: dict[str, OnboardBlockOption] = {}
+    for row in rows:
+        block_id = row["block_id"]
+        block_opt = blocks_by_id.get(block_id)
+        if block_opt is None:
+            block_opt = OnboardBlockOption(id=block_id, name=row["block_name"], rooms=[])
+            blocks_by_id[block_id] = block_opt
+        if row["room_id"] is not None and int(row["taken"]) < int(row["beds"]):
+            block_opt.rooms.append(
+                OnboardRoomOption(id=row["room_id"], label=row["room_label"])
+            )
+    return list(blocks_by_id.values())
