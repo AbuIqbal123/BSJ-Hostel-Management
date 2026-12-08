@@ -8,9 +8,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from app.residents.permissions.transitions import move_permissions
+from app.residents.permissions.transitions import expire_permissions
 from app.shared import clock
-from app.shared.audit import record_audit
+from app.shared.audit import record_audit, record_audits
 from app.shared.like import like_contains
 
 # Submit allows this much clock skew. A pending permission is not expired until
@@ -136,26 +136,6 @@ def record_permission(
     record_audit(connection, when, actor_user_id, action, "permission", permission_id, summary)
 
 
-def _record_expired(
-    connection: sqlite3.Connection,
-    now_text: str,
-    rows: list,
-    *,
-    word: str,
-) -> int:
-    for row in rows:
-        label = "late-night" if row["type"] == "late_night" else "home-going"
-        record_permission(
-            connection,
-            now_text,
-            None,
-            "permission.expired",
-            row["id"],
-            f"{word} {label} permission for {row['short_place']} expired unused.",
-        )
-    return len(rows)
-
-
 def expire_passed_permissions(
     connection: sqlite3.Connection,
     now_text: str,
@@ -174,81 +154,32 @@ def expire_passed_permissions(
     pending_cutoff = clock.format_instant(
         clock.parse_instant(now_text) - DEPARTURE_PAST_SKEW
     )
-    expired = _record_expired(
+    rows = expire_permissions(
         connection,
-        now_text,
-        move_permissions(
-            connection,
-            from_statuses=("approved",),
-            to_status="expired",
-            updated_at=now_text,
-            permission_id=permission_id,
-            resident_id=resident_id,
-            before_column="expected_return_at",
-            before_instant=now_text,
-        ),
-        word="An approved",
+        now_text=now_text,
+        pending_cutoff=pending_cutoff,
+        resident_id=resident_id,
+        permission_id=permission_id,
     )
-    expired += _record_expired(
+    record_audits(
         connection,
-        now_text,
-        move_permissions(
-            connection,
-            from_statuses=("pending",),
-            to_status="expired",
-            updated_at=now_text,
-            permission_id=permission_id,
-            resident_id=resident_id,
-            permission_type="late_night",
-            before_column="departure_at",
-            before_instant=pending_cutoff,
-        ),
-        word="A pending",
+        [
+            (
+                now_text,
+                None,
+                "permission.expired",
+                "permission",
+                row["id"],
+                (
+                    f"{'An approved' if row['decided_by'] is not None else 'A pending'} "
+                    f"{'late-night' if row['type'] == 'late_night' else 'home-going'} "
+                    f"permission for {row['short_place']} expired unused."
+                ),
+            )
+            for row in rows
+        ],
     )
-    filters = ["status = 'pending'", "type = 'home_going'"]
-    params: list[object] = []
-    if permission_id is not None:
-        filters.append("id = ?")
-        params.append(permission_id)
-    if resident_id is not None:
-        filters.append("resident_id = ?")
-        params.append(resident_id)
-    waiting = connection.execute(
-        f"""
-        SELECT id, departure_at, expected_return_at
-        FROM permissions
-        WHERE {" AND ".join(filters)}
-        """,
-        params,
-    ).fetchall()
-    for row in waiting:
-        leave_day = clock.hall_calendar_date(row["departure_at"])
-        back_day = clock.hall_calendar_date(row["expected_return_at"])
-        if leave_day == back_day:
-            if row["expected_return_at"] >= now_text:
-                continue
-            before_column = "expected_return_at"
-            cutoff = now_text
-        else:
-            if row["departure_at"] >= pending_cutoff:
-                continue
-            before_column = "departure_at"
-            cutoff = pending_cutoff
-        expired += _record_expired(
-            connection,
-            now_text,
-            move_permissions(
-                connection,
-                from_statuses=("pending",),
-                to_status="expired",
-                updated_at=now_text,
-                permission_id=row["id"],
-                before_column=before_column,
-                before_instant=cutoff,
-            ),
-            word="A pending",
-        )
-    return expired
+    return len(rows)
 
 
 def load_permission(connection: sqlite3.Connection, permission_id: str) -> PermissionBody:
@@ -318,29 +249,90 @@ def list_reviews(
         pattern = like_contains(q.strip().lower())
         params.extend([pattern, pattern])
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    total = connection.execute(
-        f"SELECT COUNT(*) FROM ({_REVIEW_SELECT} {where})",
-        params,
-    ).fetchone()[0]
     if order == "departure":
         order_by = "permissions.departure_at ASC, permissions.id ASC"
     else:
         direction = "ASC" if order == "oldest" else "DESC"
         order_by = f"permissions.created_at {direction}, permissions.id {direction}"
-    rows = connection.execute(
+    has_res_filter = block_id is not None or bool(q)
+    res_joins = (
+        """
+        JOIN residents ON residents.user_id = permissions.resident_id
+        JOIN users ON users.id = permissions.resident_id
+        JOIN rooms ON rooms.id = residents.room_id
+        """
+        if has_res_filter
+        else ""
+    )
+    paged_sql = (
         f"""
-        {_REVIEW_SELECT}
+        {_PERMISSION_COLUMNS},
+        permissions.resident_id,
+        users.full_name AS resident_name,
+        rooms.label AS room_label,
+        decider.full_name AS decided_by
+        FROM permissions
+        {res_joins}
+        LEFT JOIN users AS decider ON decider.id = permissions.decided_by
         {where}
         ORDER BY {order_by}
         LIMIT ? OFFSET ?
+        """
+        if has_res_filter
+        else f"""
+        permissions.id,
+        permissions.type,
+        permissions.status,
+        permissions.short_place,
+        permissions.destination_detail,
+        permissions.address,
+        permissions.reason,
+        permissions.departure_at,
+        permissions.expected_return_at,
+        permissions.decision_note,
+        permissions.decided_at,
+        permissions.created_at,
+        permissions.resident_id,
+        users.full_name AS resident_name,
+        rooms.label AS room_label,
+        decider.full_name AS decided_by
+        FROM (
+          SELECT permissions.*
+          FROM permissions
+          {where}
+          ORDER BY {order_by}
+          LIMIT ? OFFSET ?
+        ) AS permissions
+        JOIN residents ON residents.user_id = permissions.resident_id
+        JOIN users ON users.id = permissions.resident_id
+        JOIN rooms ON rooms.id = residents.room_id
+        LEFT JOIN users AS decider ON decider.id = permissions.decided_by
+        ORDER BY {order_by}
+        """
+    )
+    rows = connection.execute(
+        f"""
+        WITH counted AS (
+          SELECT COUNT(*) AS _total
+          FROM permissions
+          {res_joins}
+          {where}
+        ),
+        paged AS (
+          SELECT {paged_sql}
+        )
+        SELECT counted._total, paged.*
+        FROM counted
+        LEFT JOIN paged ON 1=1
         """,
-        [*params, limit, offset],
+        [*params, *params, limit, offset],
     ).fetchall()
+    total = int(rows[0]["_total"]) if rows else 0
     return PermissionReviewPageBody(
         total=total,
         limit=limit,
         offset=offset,
-        items=[review_from_row(row) for row in rows],
+        items=[review_from_row(row) for row in rows if row["id"] is not None],
     )
 
 
@@ -352,21 +344,54 @@ def list_own(
     limit: int,
     offset: int,
 ) -> PermissionPageBody:
-    page = list_reviews(
-        connection,
-        resident_id=resident_id,
-        status=status,
+    clauses = ["permissions.resident_id = ?"]
+    params: list[object] = [resident_id]
+    if status is not None:
+        clauses.append("permissions.status = ?")
+        params.append(status)
+    where = "WHERE " + " AND ".join(clauses)
+    rows = connection.execute(
+        f"""
+        WITH counted AS (
+          SELECT COUNT(*) AS _total
+          FROM permissions
+          {where}
+        ),
+        paged AS (
+          SELECT
+            permissions.id,
+            permissions.type,
+            permissions.status,
+            permissions.short_place,
+            permissions.destination_detail,
+            permissions.address,
+            permissions.reason,
+            permissions.departure_at,
+            permissions.expected_return_at,
+            permissions.decision_note,
+            permissions.decided_at,
+            permissions.created_at,
+            decider.full_name AS decided_by
+          FROM (
+            SELECT permissions.*
+            FROM permissions
+            {where}
+            ORDER BY permissions.created_at DESC, permissions.id DESC
+            LIMIT ? OFFSET ?
+          ) AS permissions
+          LEFT JOIN users AS decider ON decider.id = permissions.decided_by
+          ORDER BY permissions.created_at DESC, permissions.id DESC
+        )
+        SELECT counted._total, paged.*
+        FROM counted
+        LEFT JOIN paged ON 1=1
+        """,
+        [*params, *params, limit, offset],
+    ).fetchall()
+    total = int(rows[0]["_total"]) if rows else 0
+    return PermissionPageBody(
+        total=total,
         limit=limit,
         offset=offset,
-    )
-    return PermissionPageBody(
-        total=page.total,
-        limit=page.limit,
-        offset=page.offset,
-        items=[
-            PermissionBody(
-                **item.model_dump(exclude={"resident_id", "resident_name", "room_label"})
-            )
-            for item in page.items
-        ],
+        items=[permission_from_row(row) for row in rows if row["id"] is not None],
     )

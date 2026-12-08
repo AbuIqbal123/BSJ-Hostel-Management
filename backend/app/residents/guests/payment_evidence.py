@@ -87,39 +87,42 @@ def save_evidence(
     )
 
 
+def load_evidence_state(
+    connection: sqlite3.Connection, guest_stay_id: str
+) -> tuple[bool, tuple[bytes, str] | None]:
+    """Return (stay_exists, (blob_bytes, content_type) | None) in one query."""
+    row = connection.execute(
+        """
+        SELECT gs.id, gs.payment_evidence_content_type, ev.content
+        FROM guest_stays AS gs
+        LEFT JOIN guest_stay_payment_evidence AS ev
+          ON ev.guest_stay_id = gs.id
+        WHERE gs.id = ?
+        """,
+        (guest_stay_id,),
+    ).fetchone()
+    if row is None:
+        return False, None
+    content_type = row["payment_evidence_content_type"]
+    if row["content"] is None or content_type not in _STORED_TYPES:
+        return True, None
+    return True, (documents.stored_bytes(row["content"]), content_type)
+
+
 def load_evidence(
     connection: sqlite3.Connection, guest_stay_id: str
 ) -> tuple[bytes, str] | None:
     """Return the blob and the stored type. None when the blob row is missing."""
-    blob = connection.execute(
-        """
-        SELECT content
-        FROM guest_stay_payment_evidence
-        WHERE guest_stay_id = ?
-        """,
-        (guest_stay_id,),
-    ).fetchone()
-    if blob is None:
-        return None
-    meta = connection.execute(
-        """
-        SELECT payment_evidence_content_type
-        FROM guest_stays
-        WHERE id = ?
-        """,
-        (guest_stay_id,),
-    ).fetchone()
-    content_type = None if meta is None else meta["payment_evidence_content_type"]
-    if content_type not in _STORED_TYPES:
-        return None
-    return documents.stored_bytes(blob["content"]), content_type
+    _exists, loaded = load_evidence_state(connection, guest_stay_id)
+    return loaded
 
 
-def clear_evidence(connection: sqlite3.Connection, guest_stay_id: str) -> None:
-    connection.execute(
+def clear_evidence(connection: sqlite3.Connection, guest_stay_id: str) -> bool:
+    cursor = connection.execute(
         "DELETE FROM guest_stay_payment_evidence WHERE guest_stay_id = ?",
         (guest_stay_id,),
     )
+    return cursor.rowcount > 0
 
 
 def download_name(guest_stay_id: str, content_type: str) -> str:

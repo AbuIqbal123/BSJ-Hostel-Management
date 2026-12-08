@@ -11,7 +11,7 @@ from fastapi import APIRouter, Query
 from app.shared.page import PageDep
 from app.shared import clock
 from app.shared.audit import record_audit
-from app.shared.auth.accounts import end_access, insert_user
+from app.shared.auth.accounts import insert_user, revoke_live_sessions
 from app.shared.auth.roles import can_act_on_target, can_suspend
 from app.shared.auth.routes import ConnectionDep
 from app.shared.db import INTEGRITY_ERRORS
@@ -84,9 +84,14 @@ def admin_create_staff(
         user_id,
         f"{account.full_name} created staff account {username}.",
     )
-    created = load_staff_account(connection, user_id)
-    assert created is not None
-    return created
+    return StaffAccount(
+        id=user_id,
+        full_name=full_name,
+        username=username,
+        role=body.role,
+        job_title=job_title,
+        status="active",
+    )
 
 
 @router.patch("/staff/{user_id}", response_model=StaffAccount)
@@ -139,6 +144,10 @@ def admin_update_staff(
         staff_sets.append("job_title = ?")
         staff_values.append(changes["job_title"])
 
+    suspending = changes.get("status") == "suspended" and current.status != "suspended"
+    if suspending:
+        user_sets.append("token_version = token_version + 1")
+
     if user_sets:
         user_sets.append("updated_at = ?")
         user_values.append(now_text)
@@ -152,8 +161,8 @@ def admin_update_staff(
             (*staff_values, user_id),
         )
 
-    if changes.get("status") == "suspended" and current.status != "suspended":
-        end_access(connection, user_id, now_text)
+    if suspending:
+        revoke_live_sessions(connection, user_id, now_text)
 
     detail = json.dumps(
         {
@@ -172,6 +181,4 @@ def admin_update_staff(
         f"{account.full_name} updated staff account {current.username}.",
         detail,
     )
-    updated = load_staff_account(connection, user_id)
-    assert updated is not None
-    return updated
+    return current.model_copy(update=changes)

@@ -41,7 +41,9 @@ RegisterDep = Annotated[Account, Depends(staff_register_account)]
 def register_summary(account: RegisterDep, connection: ConnectionDep) -> RegisterSummary:
     run_late_notices(connection)
     summary = load_summary(connection)
-    summary.notifications_unread_count = unread_count(connection, account.id)
+    summary.notifications_unread_count = unread_count(
+        connection, account.id, mark=account.notifications_read_at
+    )
     summary.notifications_unread = summary.notifications_unread_count > 0
     return summary
 

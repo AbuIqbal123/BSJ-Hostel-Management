@@ -47,9 +47,9 @@ NOW = "2026-09-30T13:00:00Z"
 # the fixed code plus a little room for the auth and identity checks that
 # every signed-in request pays. If a change needs more, the budget moves
 # only with a reason in the commit, never silently.
-HOME_BUDGET = 10
-REGISTER_SUMMARY_BUDGET = 16
-HISTORY_BUDGET = 8
+HOME_BUDGET = 6
+REGISTER_SUMMARY_BUDGET = 8
+HISTORY_BUDGET = 6
 
 
 class FrozenClock:
@@ -420,3 +420,495 @@ def _seed_third_late_resident(
                 day,
             ),
         )
+
+
+def test_gate_activity_budget(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch, query_log
+) -> None:
+    """Gate activity runs 1 CTE query (with auth) and prunes unused branches."""
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        seed_hall(database_path)
+        gate = sign_in(client, "gate.fatima", role_credential("gate"))
+        query_log.reset()
+        r_all = client.get("/api/v1/gate/activity", headers=auth_headers(gate))
+        all_count = query_log.count
+
+        query_log.reset()
+        r_exit = client.get("/api/v1/gate/activity?event=exit", headers=auth_headers(gate))
+        exit_count = query_log.count
+        exit_sql = "\n".join(query_log.statements)
+
+    assert r_all.status_code == 200
+    assert r_exit.status_code == 200
+    assert all_count <= 4, f"gate activity (all) ran {all_count} queries: {query_log.statements}"
+    assert exit_count <= 4, f"gate activity (exit) ran {exit_count} queries"
+    assert "guest_stays" not in exit_sql
+
+
+def test_register_notifications_budget(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch, query_log
+) -> None:
+    """Register notifications list and mark-all-read stay within tight query budgets."""
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        seed_hall(database_path)
+        warden = sign_in(client, "warden.sara", role_credential("warden"))
+        query_log.reset()
+        r_list = client.get("/api/v1/register/notifications", headers=auth_headers(warden))
+        list_count = query_log.count
+
+        query_log.reset()
+        r_read = client.post(
+            "/api/v1/register/notifications/read", json={}, headers=auth_headers(warden)
+        )
+        read_count = query_log.count
+
+    assert r_list.status_code == 200
+    assert r_read.status_code == 200
+    assert r_read.json()["unread_count"] == 0
+    assert list_count <= 4, f"register notifications ran {list_count} queries"
+    assert read_count <= 4, f"register mark-all-read ran {read_count} queries"
+
+
+def test_gate_scans_budget(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch, query_log
+) -> None:
+    """Gate exit and return scans reuse one scan context instead of repeating lookups."""
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        seed_hall(database_path)
+        connection = sqlite3.connect(database_path)
+        try:
+            connection.execute(
+                """
+                INSERT INTO outings (
+                  id, resident_id, permission_id, type, status, destination_id, place,
+                  starts_at, expected_return_at, grace_ends_at, exited_at, exit_recorded_by,
+                  returned_at, return_recorded_by, created_at, updated_at, cancelled_at, hall_date
+                ) VALUES (
+                  'e7700000-0000-4000-8000-000000000099', ?, NULL, 'ordinary', 'planned',
+                  NULL, 'Campus Gate', '2026-09-30T12:45:00Z', '2026-09-30T14:00:00Z',
+                  '2026-09-30T14:30:00Z', NULL, NULL, NULL, NULL,
+                  '2026-09-30T08:00:00Z', '2026-09-30T08:00:00Z', NULL, '2026-09-30'
+                )
+                """,
+                (OTHER_ID,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        gate = sign_in(client, "gate.fatima", role_credential("gate"))
+
+        query_log.reset()
+        r_exit = client.post(
+            "/api/v1/gate/scans",
+            json={"qr_payload": "bsj:v1:test-other-resident"},
+            headers=auth_headers(gate),
+        )
+        exit_count = query_log.count
+        exit_stmts = list(query_log.statements)
+
+        query_log.reset()
+        r_return = client.post(
+            "/api/v1/gate/scans",
+            json={"qr_payload": "bsj:v1:test-resident"},
+            headers=auth_headers(gate),
+        )
+        return_count = query_log.count
+        return_stmts = list(query_log.statements)
+
+    assert r_exit.status_code == 200
+    assert r_return.status_code == 200
+    assert exit_count <= 10, f"gate exit ran {exit_count} queries: {exit_stmts}"
+    assert return_count <= 14, f"gate late return ran {return_count} queries: {return_stmts}"
+
+
+def test_guest_identity_document_budget(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch, query_log
+) -> None:
+    """Staff read of guest stay identity metadata runs in at most 2 queries (auth + 1 join)."""
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    stay_id = "aa110000-0000-4000-8000-000000000001"
+    with TestClient(app) as client:
+        seed_hall(database_path)
+        connection = sqlite3.connect(database_path)
+        try:
+            connection.execute(
+                """
+                INSERT INTO guest_stays (
+                  id, host_resident_id, guest_name, relation, guest_start_date, guest_end_date,
+                  reason, status, payment_status, created_at, updated_at,
+                  guest_identity_kind, guest_identity_note, guest_identity_original_name,
+                  guest_identity_content_type, guest_identity_uploaded_at, guest_identity_uploaded_by
+                ) VALUES (
+                  ?, ?, 'Sana Khan', 'Sister', '2026-10-05', '2026-10-06',
+                  'Visit', 'pending', 'unpaid', ?, ?,
+                  'aadhaar', NULL, 'id.png', 'image/png', ?, ?
+                )
+                """,
+                (stay_id, RESIDENT_ID, CREATED, CREATED, CREATED, RESIDENT_ID),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        warden = sign_in(client, "warden.sara", role_credential("warden"))
+        query_log.reset()
+        response = client.get(
+            f"/api/v1/guest-stays/{stay_id}/identity-document",
+            headers=auth_headers(warden),
+        )
+        stmts = list(query_log.statements)
+        count = query_log.count
+
+    assert response.status_code == 200
+    assert count <= 2, f"guest identity read ran {count} queries: {stmts}"
+
+
+def test_batch_offboard_is_o1_queries(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch, query_log
+) -> None:
+    """Offboarding N residents runs O(1) SQL queries instead of N * per-resident queries."""
+    from app.main import app
+    from app.shared import clock
+    from app.shared.auth.security import hash_password
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    provost_id = "f66ab000-0000-4000-8000-000000000006"
+    resident_ids = [
+        f"b22de000-0000-4000-8000-0000000001{i:02d}" for i in range(5)
+    ]
+    with TestClient(app) as client:
+        seed_hall(database_path)
+        connection = sqlite3.connect(database_path)
+        try:
+            connection.execute(
+                """
+                INSERT INTO users (
+                  id, role, username, full_name, password_hash, status, created_at, updated_at
+                ) VALUES (?, 'provost', 'provost.nadia', 'Nadia Siddiqui', ?, 'active', ?, ?)
+                """,
+                (provost_id, hash_password(role_credential("provost")), CREATED, CREATED),
+            )
+            connection.execute(
+                "INSERT INTO staff (user_id, job_title) VALUES (?, 'Provost')",
+                (provost_id,),
+            )
+            pw_hash = hash_password(role_credential("resident"))
+            batch_room = "d4400000-0000-4000-8000-000000000099"
+            connection.execute(
+                """
+                INSERT INTO rooms (id, block_id, number, label, bed_count, is_active)
+                VALUES (?, ?, '199', 'A-199', 6, 1)
+                """,
+                (batch_room, BLOCK_A),
+            )
+            for i, rid in enumerate(resident_ids):
+                connection.execute(
+                    """
+                    INSERT INTO users (
+                      id, role, username, full_name, password_hash, status, created_at, updated_at
+                    ) VALUES (?, 'resident', ?, ?, ?, 'active', ?, ?)
+                    """,
+                    (rid, f"24-BA-1{i:02d}", f"Resident {i}", pw_hash, CREATED, CREATED),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO residents (
+                      user_id, enrolment_number, course, room_id, guardian_name, guardian_phone,
+                      qr_token, presence, created_at, updated_at
+                    ) VALUES (?, ?, 'B.A.', ?, 'Guardian', '+919876543210', ?, 'inside', ?, ?)
+                    """,
+                    (rid, f"24-BA-1{i:02d}", batch_room, f"bsj:v1:batch-{i}", CREATED, CREATED),
+                )
+            connection.commit()
+        finally:
+            connection.close()
+
+        provost = sign_in(client, "provost.nadia", role_credential("provost"))
+        query_log.reset()
+        response = client.post(
+            "/api/v1/admin/residents/offboard",
+            json={"resident_ids": resident_ids},
+            headers=auth_headers(provost),
+        )
+        stmts = list(query_log.statements)
+        count = query_log.count
+
+    assert response.status_code == 200
+    assert all(item["outcome"] == "ok" for item in response.json()["results"])
+    assert count <= 22, f"batch offboard of 5 residents ran {count} queries: {stmts}"
+
+
+def test_purge_guest_evidence_blobs_is_o1_queries(database_path: Path, query_log) -> None:
+    """Purging N expired stays uses chunked IN deletes, not 2N row deletes."""
+    from app.shared.late_notices import purge_guest_evidence_blobs
+    from app.shared.migrate import migrate
+
+    migrate()
+    seed_hall(database_path)
+    connection = sqlite3.connect(database_path)
+    try:
+        for i in range(5):
+            stay_id = f"aa110000-0000-4000-8000-0000000002{i:02d}"
+            connection.execute(
+                """
+                INSERT INTO guest_stays (
+                  id, host_resident_id, guest_name, relation, guest_start_date, guest_end_date,
+                  reason, status, payment_status, payment_marked_by, payment_marked_at,
+                  decided_by, decided_at, created_at, updated_at, departed_at, departed_recorded_by,
+                  arrived_at, arrived_recorded_by
+                ) VALUES (
+                  ?, ?, ?, 'Sister', '2026-07-01', '2026-07-02',
+                  'Visit', 'departed', 'paid', ?, '2026-06-26T00:00:00Z',
+                  ?, '2026-06-26T00:00:00Z', '2026-06-25T00:00:00Z', '2026-07-02T12:00:00Z',
+                  '2026-07-02T12:00:00Z', ?, '2026-07-01T08:00:00Z', ?
+                )
+                """,
+                (stay_id, RESIDENT_ID, f"Guest {i}", WARDEN_ID, WARDEN_ID, GATE_ID, GATE_ID),
+            )
+            connection.execute(
+                "INSERT INTO guest_stay_payment_evidence (guest_stay_id, content, size_bytes) VALUES (?, ?, 4)",
+                (stay_id, b"\x89PNG"),
+            )
+        connection.commit()
+
+        query_log.reset()
+        result = purge_guest_evidence_blobs(
+            connection, now_text="2026-09-30T13:00:00Z", retention_days=30
+        )
+        stmts = list(query_log.statements)
+        count = query_log.count
+    finally:
+        connection.close()
+
+    assert result == {"stays": 5, "identity_blobs": 5, "payment_blobs": 5}
+    assert count <= 4, f"purge ran {count} queries: {stmts}"
+
+
+def test_resident_notifications_needs_action_isolated(
+    database_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """filter=needs_action must not leak another resident's pending roommate requests."""
+    from app.main import app
+    from app.shared import clock
+
+    monkeypatch.setattr(clock, "utc_now", FrozenClock().utc_now)
+    with TestClient(app) as client:
+        seed_hall(database_path)
+        connection = sqlite3.connect(database_path)
+        try:
+            stay_id = "aa110000-0000-4000-8000-000000000301"
+            connection.execute(
+                """
+                INSERT INTO guest_stays (
+                  id, host_resident_id, guest_name, relation, guest_start_date, guest_end_date,
+                  reason, status, payment_status, created_at, updated_at,
+                  guest_identity_uploaded_at
+                ) VALUES (
+                  ?, ?, 'Foreign Guest', 'Cousin', '2026-10-05', '2026-10-06',
+                  'Visit', 'pending', 'unpaid', '2026-09-30T10:00:00Z', '2026-09-30T10:00:00Z',
+                  '2026-09-30T10:05:00Z'
+                )
+                """,
+                (stay_id, RESIDENT_ID),
+            )
+            connection.execute(
+                """
+                INSERT INTO resident_notifications (
+                  id, resident_id, kind, record_id, actor_user_id, decision, created_at
+                ) VALUES (
+                  'bb110000-0000-4000-8000-000000000301', ?,
+                  'guest_stay_roommate_requested', ?, '', NULL, '2026-09-30T10:05:00Z'
+                )
+                """,
+                (OTHER_ID, stay_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        aisha = sign_in(client, "24-GLLB-118", role_credential("resident"))
+        response = client.get(
+            "/api/v1/me/notifications?filter=needs_action",
+            headers=auth_headers(aisha),
+        )
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+
+
+def test_hot_queries_use_indexes_after_analyze() -> None:
+    """Confirm hot list/count queries avoid full table scans once ANALYZE has run."""
+    from app.residents.home.records import history_items
+    from app.shared.auth.security import hash_password
+    from app.shared.migrate import _BOOKKEEPING, MIGRATIONS, _apply
+    from app.staff.gate.records import list_gate_activity
+    from app.staff.office.audit_records import list_audit_rows
+    from app.staff.register.records import list_events, list_late_returns, unread_count
+
+    captured: list[tuple[str, str]] = []
+
+    class RecordingConnection:
+        def __init__(self, inner: sqlite3.Connection) -> None:
+            self._inner = inner
+
+        def execute(self, sql: str, params=()):
+            stripped = " ".join(sql.split())
+            if stripped.lstrip().upper().startswith(("SELECT", "WITH")):
+                plan = "\n".join(
+                    row["detail"]
+                    for row in self._inner.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()
+                )
+                captured.append((stripped, plan))
+            return self._inner.execute(sql, params)
+
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute(_BOOKKEEPING)
+        connection.execute("PRAGMA foreign_keys=OFF")
+        for path in MIGRATIONS:
+            _apply(connection, path)
+        connection.execute("PRAGMA foreign_keys=ON")
+
+        pw_hash = hash_password(role_credential("resident"))
+        connection.execute(
+            "INSERT INTO users (id, role, username, full_name, password_hash, status, created_at, updated_at) "
+            "VALUES (?, 'gate', 'g1', 'Gate 1', ?, 'active', ?, ?)",
+            (GATE_ID, pw_hash, CREATED, CREATED),
+        )
+        connection.execute("INSERT INTO staff (user_id, job_title) VALUES (?, 'Gatekeeper')", (GATE_ID,))
+        connection.execute(
+            "INSERT INTO users (id, role, username, full_name, password_hash, status, created_at, updated_at) "
+            "VALUES (?, 'warden', 'w1', 'Warden 1', ?, 'active', ?, ?)",
+            (WARDEN_ID, pw_hash, CREATED, CREATED),
+        )
+        connection.execute("INSERT INTO staff (user_id, job_title) VALUES (?, 'Warden')", (WARDEN_ID,))
+        connection.execute(
+            "INSERT INTO rooms (id, block_id, number, label, bed_count, is_active) VALUES (?, ?, '101', 'A-101', 12, 1)",
+            (ROOM_A101, BLOCK_A),
+        )
+        sample_residents = [RESIDENT_ID] + [
+            f"b22de000-0000-4000-8000-1000000000{i:02d}" for i in range(9)
+        ]
+        for idx, rid in enumerate(sample_residents):
+            connection.execute(
+                "INSERT INTO users (id, role, username, full_name, password_hash, status, created_at, updated_at) "
+                "VALUES (?, 'resident', ?, ?, ?, 'active', ?, ?)",
+                (rid, f"r-{idx}", f"Resident {idx}", pw_hash, CREATED, CREATED),
+            )
+            connection.execute(
+                "INSERT INTO residents (user_id, enrolment_number, course, room_id, guardian_name, guardian_phone, qr_token, presence, created_at, updated_at) "
+                "VALUES (?, ?, 'BA', ?, 'G', '+919876543210', ?, 'inside', ?, ?)",
+                (rid, f"r-{idx}", ROOM_A101, f"bsj:v1:r-{idx}", CREATED, CREATED),
+            )
+        connection.executemany(
+            "INSERT INTO outings (id, resident_id, permission_id, type, status, destination_id, place, starts_at, expected_return_at, grace_ends_at, exited_at, exit_recorded_by, returned_at, return_recorded_by, created_at, updated_at, cancelled_at, hall_date) "
+            "VALUES (?, ?, NULL, 'ordinary', 'returned', NULL, 'Lib', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+            [
+                (
+                    f"11111111-0000-4000-8000-{i:012x}",
+                    sample_residents[i % len(sample_residents)],
+                    f"2026-08-{(i % 28) + 1:02d}T08:00:00Z",
+                    f"2026-08-{(i % 28) + 1:02d}T10:00:00Z",
+                    f"2026-08-{(i % 28) + 1:02d}T10:30:00Z",
+                    f"2026-08-{(i % 28) + 1:02d}T08:00:00Z",
+                    GATE_ID,
+                    f"2026-08-{(i % 28) + 1:02d}T{'11' if i % 20 == 0 else '09'}:00:00Z",
+                    GATE_ID,
+                    CREATED,
+                    CREATED,
+                    f"2026-08-{(i % 28) + 1:02d}",
+                )
+                for i in range(400)
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO permissions (id, resident_id, type, status, short_place, destination_detail, address, reason, departure_at, expected_return_at, decided_by, decided_at, decision_note, created_at, updated_at) "
+            "VALUES (?, ?, 'late_night', 'completed', 'Lib', NULL, NULL, 'Study', ?, ?, ?, ?, NULL, ?, ?)",
+            [
+                (
+                    f"22222222-0000-4000-8000-{i:012x}",
+                    sample_residents[i % len(sample_residents)],
+                    f"2026-08-{(i % 28) + 1:02d}T19:00:00Z",
+                    f"2026-08-{(i % 28) + 1:02d}T22:00:00Z",
+                    WARDEN_ID,
+                    CREATED,
+                    f"2026-08-{(i % 28) + 1:02d}T12:00:00Z",
+                    CREATED,
+                )
+                for i in range(200)
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO guest_stays (id, host_resident_id, guest_name, relation, guest_start_date, guest_end_date, reason, status, payment_status, payment_marked_by, payment_marked_at, decided_by, decided_at, arrived_at, arrived_recorded_by, departed_at, departed_recorded_by, guest_identity_uploaded_at, created_at, updated_at) "
+            "VALUES (?, ?, 'Guest', 'Sister', '2026-08-01', '2026-08-02', 'Visit', 'departed', 'paid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    f"33333333-0000-4000-8000-{i:012x}",
+                    sample_residents[i % len(sample_residents)],
+                    WARDEN_ID,
+                    CREATED,
+                    WARDEN_ID,
+                    CREATED,
+                    f"2026-08-{(i % 28) + 1:02d}T09:00:00Z",
+                    GATE_ID,
+                    f"2026-08-{(i % 28) + 1:02d}T18:00:00Z",
+                    GATE_ID,
+                    CREATED,
+                    f"2026-08-{(i % 28) + 1:02d}T08:00:00Z",
+                    CREATED,
+                )
+                for i in range(150)
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO audit_log (id, occurred_at, actor_user_id, action, entity_type, entity_id, summary) "
+            "VALUES (?, ?, ?, 'resident.updated', 'resident', ?, 'Summary')",
+            [
+                (
+                    f"44444444-0000-4000-8000-{i:012x}",
+                    f"2026-08-{(i % 28) + 1:02d}T10:00:00Z",
+                    WARDEN_ID,
+                    sample_residents[i % len(sample_residents)],
+                )
+                for i in range(300)
+            ],
+        )
+        connection.execute("ANALYZE")
+
+        rec = RecordingConnection(connection)
+        list_gate_activity(rec, event=None, from_at="2026-08-01T00:00:00Z", to_at="2026-08-31T23:59:59Z", q=None, limit=50, offset=0)
+        list_gate_activity(rec, event="exit", from_at=None, to_at=None, q=None, limit=50, offset=0)
+        unread_count(rec, WARDEN_ID, now_text=NOW, mark="2026-08-25T00:00:00Z")
+        list_events(rec, WARDEN_ID, now_text=NOW, since="2026-08-01T00:00:00Z", filters=[], extra={}, limit=50, mark="2026-08-25T00:00:00Z")
+        list_late_returns(rec, source=None, state=None, first_day=None, last_day=None, limit=50, offset=0)
+        list_audit_rows(rec, q=None, entity_type=None, entity_id=None, from_day=None, to_day=None, limit=50, offset=0)
+        list_audit_rows(rec, q=None, entity_type="resident", entity_id=RESIDENT_ID, from_day=None, to_day=None, limit=50, offset=0)
+        history_items(rec, RESIDENT_ID, now_text=NOW, today="2026-09-30", kind="all", limit=50)
+    finally:
+        connection.close()
+
+    for sql, plan in captured:
+        plan_lines = [line.strip() for line in plan.splitlines()]
+        for idx, line in enumerate(plan_lines):
+            if "USING" in line or "PRIMARY KEY" in line:
+                continue
+            for table in ("outings", "permissions", "guest_stays", "audit_log"):
+                if line == f"SCAN {table}" and f"CO-ROUTINE {table}" in plan_lines[:idx]:
+                    continue
+                assert not line.startswith(f"SCAN {table}"), (
+                    f"Full table scan on {table} in:\n{sql}\nPlan:\n{plan}"
+                )

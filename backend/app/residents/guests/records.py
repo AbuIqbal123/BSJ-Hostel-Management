@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
-from app.residents.guests.decisions import awaiting_roommate_sql, decision_summary
+from app.residents.guests.decisions import decision_summary
 from app.residents.guests.identity import PRESENT_SQL
 from app.shared.audit import record_audit
 from app.shared.like import like_contains
@@ -151,16 +151,7 @@ def _bucket_sql(
     if bucket == "cancelled":
         return "guest_stays.status = 'cancelled'", []
     if bucket == "departed":
-        return (
-            "("
-            "guest_stays.status = 'departed' "
-            "OR ("
-            "guest_stays.departed_at IS NOT NULL "
-            "AND guest_stays.status NOT IN ('pending', 'rejected', 'cancelled')"
-            ")"
-            ")",
-            [],
-        )
+        return "guest_stays.status = 'departed'", []
     if bucket == "upcoming":
         return (
             f"{approved_open} "
@@ -299,6 +290,21 @@ SELECT
 """ + _STAY_FROM
 
 
+_SUMMARY_COLUMNS = """
+  guest_stays.id,
+  guest_stays.guest_name,
+  host.full_name AS host_name,
+  rooms.label AS host_room_label,
+  guest_stays.guest_start_date,
+  guest_stays.guest_end_date,
+  guest_stays.status,
+  guest_stays.payment_status,
+  guest_stays.guest_identity_uploaded_at,
+  guest_stays.arrived_at,
+  guest_stays.departed_at
+"""
+
+
 def _body_from_row(
     row: sqlite3.Row,
     today: str,
@@ -390,26 +396,68 @@ def list_awaiting_roommate_approval(
     offset: int,
     today: str,
 ) -> GuestStayPageBody:
-    where = f"WHERE {awaiting_roommate_sql()}"
-    params: list[object] = [roommate_user_id, roommate_user_id]
-    total = connection.execute(
-        f"SELECT COUNT(*) AS n {_STAY_FROM} {where}",
-        params,
-    ).fetchone()["n"]
     rows = connection.execute(
-        f"""
-        {_STAY_SELECT}
-        {where}
-        ORDER BY guest_stays.created_at DESC, guest_stays.id DESC
-        LIMIT ? OFFSET ?
+        """
+        WITH my_hosts AS (
+          SELECT
+            host_resident.user_id AS host_resident_id,
+            host.full_name AS host_name,
+            rooms.label AS host_room_label
+          FROM residents AS me
+          JOIN users AS roommate_user
+            ON roommate_user.id = me.user_id AND roommate_user.status = 'active'
+          JOIN residents AS host_resident
+            ON host_resident.room_id = me.room_id AND host_resident.user_id <> me.user_id
+          JOIN users AS host ON host.id = host_resident.user_id
+          JOIN rooms ON rooms.id = me.room_id
+          WHERE me.user_id = ?
+        ),
+        matching AS (
+          SELECT
+            guest_stays.id,
+            guest_stays.guest_name,
+            my_hosts.host_name,
+            my_hosts.host_room_label,
+            guest_stays.guest_start_date,
+            guest_stays.guest_end_date,
+            guest_stays.status,
+            guest_stays.payment_status,
+            guest_stays.guest_identity_uploaded_at,
+            guest_stays.arrived_at,
+            guest_stays.departed_at,
+            guest_stays.created_at
+          FROM my_hosts
+          JOIN guest_stays ON guest_stays.host_resident_id = my_hosts.host_resident_id
+          WHERE guest_stays.status = 'pending'
+            AND guest_stays.guest_identity_uploaded_at IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1
+              FROM guest_stay_decisions
+              WHERE guest_stay_id = guest_stays.id
+                AND actor_user_id = ?
+                AND role = 'roommate'
+            )
+        ),
+        counted AS (
+          SELECT COUNT(*) AS _total FROM matching
+        ),
+        paged AS (
+          SELECT * FROM matching
+          ORDER BY created_at DESC, id DESC
+          LIMIT ? OFFSET ?
+        )
+        SELECT counted._total, paged.*
+        FROM counted
+        LEFT JOIN paged ON 1=1
         """,
-        [*params, limit, offset],
+        (roommate_user_id, roommate_user_id, limit, offset),
     ).fetchall()
+    total = int(rows[0]["_total"]) if rows else 0
     return GuestStayPageBody(
-        total=int(total),
+        total=total,
         limit=limit,
         offset=offset,
-        items=[_summary_from_row(row, today) for row in rows],
+        items=[_summary_from_row(row, today) for row in rows if row["id"] is not None],
     )
 
 
@@ -462,22 +510,71 @@ def list_guest_stays(
         order = "guest_stays.guest_end_date DESC, guest_stays.id DESC"
     else:
         order = "guest_stays.created_at DESC, guest_stays.id DESC"
-    total = connection.execute(
-        f"SELECT COUNT(*) AS n {_STAY_FROM} {where}",
-        params,
-    ).fetchone()["n"]
-    rows = connection.execute(
-        f"""
-        {_STAY_SELECT}
-        {where}
-        ORDER BY {order}
-        LIMIT ? OFFSET ?
-        """,
-        [*params, limit, offset],
-    ).fetchall()
-    items = [_summary_from_row(row, today) for row in rows]
+    needs_joins = bool(q) or block_id is not None
+    if needs_joins:
+        rows = connection.execute(
+            f"""
+            WITH counted AS (
+              SELECT COUNT(*) AS _total
+              {_STAY_FROM}
+              {where}
+            ),
+            paged AS (
+              SELECT {_SUMMARY_COLUMNS}
+              {_STAY_FROM}
+              {where}
+              ORDER BY {order}
+              LIMIT ? OFFSET ?
+            )
+            SELECT counted._total, paged.*
+            FROM counted
+            LEFT JOIN paged ON 1=1
+            """,
+            [*params, *params, limit, offset],
+        ).fetchall()
+    else:
+        rows = connection.execute(
+            f"""
+            WITH counted AS (
+              SELECT COUNT(*) AS _total
+              FROM guest_stays
+              {where}
+            ),
+            paged AS (
+              SELECT
+                guest_stays.id,
+                guest_stays.guest_name,
+                host.full_name AS host_name,
+                rooms.label AS host_room_label,
+                guest_stays.guest_start_date,
+                guest_stays.guest_end_date,
+                guest_stays.status,
+                guest_stays.payment_status,
+                guest_stays.guest_identity_uploaded_at,
+                guest_stays.arrived_at,
+                guest_stays.departed_at
+              FROM (
+                SELECT guest_stays.*
+                FROM guest_stays
+                {where}
+                ORDER BY {order}
+                LIMIT ? OFFSET ?
+              ) AS guest_stays
+              JOIN users AS host ON host.id = guest_stays.host_resident_id
+              JOIN residents ON residents.user_id = guest_stays.host_resident_id
+              JOIN rooms ON rooms.id = residents.room_id
+              ORDER BY {order}
+            )
+            SELECT counted._total, paged.*
+            FROM counted
+            LEFT JOIN paged ON 1=1
+            """,
+            [*params, *params, limit, offset],
+        ).fetchall()
+    total = int(rows[0]["_total"]) if rows else 0
+    items = [_summary_from_row(row, today) for row in rows if row["id"] is not None]
     return GuestStayPageBody(
-        total=int(total),
+        total=total,
         limit=limit,
         offset=offset,
         items=items,

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.shared import clock
 from app.residents.outings.transitions import move_outings
-from app.shared.audit import record_audit
+from app.shared.audit import record_audit, record_audits
 
 
 class UpcomingOuting(BaseModel):
@@ -45,8 +45,11 @@ class OutingBody(BaseModel):
     created_at: str
 
 
-def outing_lateness(status: str, grace_ends_at: str) -> Literal["on_time", "late"]:
-    if status == "outside" and clock.format_instant(clock.utc_now()) > grace_ends_at:
+def outing_lateness(
+    status: str, grace_ends_at: str, *, now_text: str | None = None
+) -> Literal["on_time", "late"]:
+    current = now_text if now_text is not None else clock.format_instant(clock.utc_now())
+    if status == "outside" and current > grace_ends_at:
         return "late"
     return "on_time"
 
@@ -112,14 +115,17 @@ def qr_window(
     return False, visible_from, visible_until
 
 
-def outing_from_row(row: sqlite3.Row) -> OutingBody:
+def outing_from_row(
+    row: sqlite3.Row | dict[str, object], *, now: datetime | None = None, now_text: str | None = None
+) -> OutingBody:
+    current = now if now is not None else clock.utc_now()
     visible, visible_from, visible_until = qr_window(
         outing_type=row["type"],
         status=row["status"],
         starts_at=row["starts_at"],
         expected_return_at=row["expected_return_at"],
         exited_at=row["exited_at"],
-        now=clock.utc_now(),
+        now=current,
     )
     return OutingBody(
         id=row["id"],
@@ -137,7 +143,7 @@ def outing_from_row(row: sqlite3.Row) -> OutingBody:
         exit_recorded_by_name=row["exit_recorded_by_name"],
         returned_at=row["returned_at"],
         return_recorded_by_name=row["return_recorded_by_name"],
-        lateness=outing_lateness(row["status"], row["grace_ends_at"]),
+        lateness=outing_lateness(row["status"], row["grace_ends_at"], now_text=now_text),
         created_at=row["created_at"],
     )
 
@@ -294,22 +300,49 @@ def list_upcoming_page(
     offset: int,
 ) -> tuple[int, list[OutingBody]]:
     """Upcoming planned/outside outings with COUNT + LIMIT/OFFSET in SQL."""
-    where = "WHERE outings.resident_id = ? AND outings.status IN ('planned', 'outside')"
-    params: list[object] = [resident_id]
-    total = connection.execute(
-        f"SELECT COUNT(*) AS n FROM outings {where}",
-        params,
-    ).fetchone()["n"]
     rows = connection.execute(
-        OUTING_SELECT
-        + f"""
-        {where}
-        ORDER BY outings.expected_return_at, outings.id
-        LIMIT ? OFFSET ?
+        """
+        WITH counted AS (
+          SELECT COUNT(*) AS _total
+          FROM outings
+          WHERE resident_id = ? AND status IN ('planned', 'outside')
+        ),
+        paged AS (
+          SELECT
+            outings.id,
+            outings.permission_id,
+            outings.type,
+            outings.status,
+            outings.place,
+            outings.starts_at,
+            outings.expected_return_at,
+            outings.grace_ends_at,
+            outings.exited_at,
+            outings.returned_at,
+            outings.created_at,
+            outings.hall_date,
+            exit_staff.full_name AS exit_recorded_by_name,
+            CAST(NULL AS TEXT) AS return_recorded_by_name
+          FROM outings
+          LEFT JOIN users AS exit_staff ON exit_staff.id = outings.exit_recorded_by
+          WHERE outings.resident_id = ? AND outings.status IN ('planned', 'outside')
+          ORDER BY outings.expected_return_at, outings.id
+          LIMIT ? OFFSET ?
+        )
+        SELECT counted._total, paged.*
+        FROM counted
+        LEFT JOIN paged ON 1=1
         """,
-        [*params, limit, offset],
+        (resident_id, resident_id, limit, offset),
     ).fetchall()
-    return int(total), [outing_from_row(row) for row in rows]
+    total = int(rows[0]["_total"]) if rows else 0
+    now = clock.utc_now()
+    now_text = clock.format_instant(now)
+    return total, [
+        outing_from_row(row, now=now, now_text=now_text)
+        for row in rows
+        if row["id"] is not None
+    ]
 
 
 def load_upcoming_outings(
@@ -385,15 +418,20 @@ def expire_passed_plans(connection: sqlite3.Connection, resident_id: str, now_te
         before_instant=now_text,
         fields={"cancelled_at": now_text},
     )
-    for row in rows:
-        record_outing(
-            connection,
-            now_text,
-            None,
-            "outing.cancelled",
-            row["id"],
-            f"A planned outing to {row['place']} was cancelled because the expected return passed.",
-        )
+    record_audits(
+        connection,
+        [
+            (
+                now_text,
+                None,
+                "outing.cancelled",
+                "outing",
+                row["id"],
+                f"A planned outing to {row['place']} was cancelled because the expected return passed.",
+            )
+            for row in rows
+        ],
+    )
     return len(rows)
 
 

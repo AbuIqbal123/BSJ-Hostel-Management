@@ -130,7 +130,7 @@ def decide_permission(
     background_tasks: BackgroundTasks,
 ) -> PermissionReviewBody:
     now_text = clock.format_instant(clock.utc_now())
-    expire_passed_permissions(connection, now_text, permission_id=permission_id)
+    expired = expire_passed_permissions(connection, now_text, permission_id=permission_id)
     note = None if body.note is None else body.note.strip() or None
     if body.decision == "approved":
         _refuse_overlap(connection, permission_id)
@@ -155,7 +155,8 @@ def decide_permission(
         if existing is None:
             raise ApiError(404, "not_found", "That record was not found.")
         # Expiry already ran above; keep it when the decision refusal rolls back.
-        connection.commit()
+        if expired > 0:
+            connection.commit()
         raise ApiError(
             409,
             "not_pending",

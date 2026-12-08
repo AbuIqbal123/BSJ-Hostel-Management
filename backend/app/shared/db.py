@@ -154,6 +154,9 @@ def create_connection() -> Any:
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA journal_mode=WAL;")
     connection.execute("PRAGMA foreign_keys=ON;")
+    connection.execute("PRAGMA synchronous=NORMAL;")
+    connection.execute("PRAGMA temp_store=MEMORY;")
+    connection.execute("PRAGMA cache_size=-16000;")
     return connection
 
 

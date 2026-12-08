@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.shared.page import PageDep
 from app.residents.guests.decisions import depart_guest_stay, stamp_guest_arrival
-from app.residents.guests.identity import ARRIVAL_REQUIRED, identity_required, identity_stored
+from app.residents.guests.identity import ARRIVAL_REQUIRED, identity_required
 from app.residents.guests.records import (
     derive_bucket,
     record_guest_stay,
@@ -112,7 +112,11 @@ def _host_fields(connection: sqlite3.Connection, guest_stay_id: str) -> sqlite3.
           guest_stays.arrived_at,
           guest_stays.departed_at,
           host.full_name AS host_name,
-          rooms.label AS host_room_label
+          rooms.label AS host_room_label,
+          EXISTS (
+            SELECT 1 FROM guest_stay_identity_documents
+            WHERE guest_stay_id = guest_stays.id
+          ) AS has_identity
         FROM guest_stays
         JOIN users AS host ON host.id = guest_stays.host_resident_id
         JOIN residents ON residents.user_id = guest_stays.host_resident_id
@@ -129,9 +133,19 @@ def gate_occupancy(
     connection: ConnectionDep,
 ) -> GateOccupancy:
     today = clock.hall_local_date(clock.utc_now())
+    row = connection.execute(
+        """
+        SELECT
+          COUNT(*) AS in_hall,
+          COALESCE(SUM(CASE WHEN guest_end_date < ? THEN 1 ELSE 0 END), 0) AS should_have_left
+        FROM guest_stays
+        WHERE arrived_at IS NOT NULL AND departed_at IS NULL
+        """,
+        (today,),
+    ).fetchone()
     return GateOccupancy(
-        guests_in_hall_count=guests_in_hall_count(connection),
-        guests_should_have_left_count=guests_should_have_left_count(connection, today),
+        guests_in_hall_count=int(row["in_hall"]),
+        guests_should_have_left_count=int(row["should_have_left"]),
     )
 
 
@@ -182,31 +196,40 @@ def gate_guests(
         JOIN residents ON residents.user_id = guest_stays.host_resident_id
         JOIN rooms ON rooms.id = residents.room_id
     """
-    total = int(
-        connection.execute(f"SELECT COUNT(*) AS n {from_sql} WHERE {where}", params).fetchone()["n"]
-    )
+    count_from = from_sql if term else "FROM guest_stays"
     rows = connection.execute(
         f"""
-        SELECT
-          guest_stays.id,
-          guest_stays.guest_name,
-          guest_stays.status,
-          guest_stays.payment_status,
-          guest_stays.guest_start_date,
-          guest_stays.guest_end_date,
-          guest_stays.arrived_at,
-          guest_stays.departed_at,
-          host.full_name AS host_name,
-          rooms.label AS host_room_label
-        {from_sql}
-        WHERE {where}
-        ORDER BY guest_stays.guest_start_date, guest_stays.guest_name, guest_stays.id
-        LIMIT ? OFFSET ?
+        WITH counted AS (
+          SELECT COUNT(*) AS _total {count_from} WHERE {where}
+        ),
+        paged AS (
+          SELECT
+            guest_stays.id,
+            guest_stays.guest_name,
+            guest_stays.status,
+            guest_stays.payment_status,
+            guest_stays.guest_start_date,
+            guest_stays.guest_end_date,
+            guest_stays.arrived_at,
+            guest_stays.departed_at,
+            host.full_name AS host_name,
+            rooms.label AS host_room_label
+          {from_sql}
+          WHERE {where}
+          ORDER BY guest_stays.guest_start_date, guest_stays.guest_name, guest_stays.id
+          LIMIT ? OFFSET ?
+        )
+        SELECT counted._total, paged.*
+        FROM counted
+        LEFT JOIN paged ON 1=1
         """,
-        [*params, limit, offset],
+        [*params, *params, limit, offset],
     ).fetchall()
+    total = int(rows[0]["_total"]) if rows else 0
     items: list[GateGuestCard] = []
     for row in rows:
+        if row["id"] is None:
+            continue
         if bucket == "expected":
             card_bucket = "expected"
         else:
@@ -250,7 +273,7 @@ def record_guest_arrival(
             "guest_not_expected",
             "That guest is not expected for arrival today.",
         )
-    if not identity_stored(connection, guest_stay_id):
+    if not row["has_identity"]:
         raise identity_required(ARRIVAL_REQUIRED)
     if not (row["guest_start_date"] <= today <= row["guest_end_date"]):
         raise ApiError(

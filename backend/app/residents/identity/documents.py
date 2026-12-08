@@ -171,31 +171,40 @@ def save_identity_document(
     return not existed
 
 
+def load_identity_state(
+    connection: sqlite3.Connection, resident_user_id: str
+) -> tuple[bool, IdentityMetadata | None]:
+    """Return (resident_exists, metadata_or_None) in one query."""
+    row = connection.execute(
+        """
+        SELECT
+          r.identity_document_kind,
+          r.identity_document_note,
+          r.identity_document_original_name,
+          r.identity_document_content_type,
+          r.identity_document_uploaded_at,
+          r.identity_document_uploaded_by,
+          d.resident_user_id AS blob_resident_id
+        FROM residents AS r
+        LEFT JOIN resident_identity_documents AS d
+          ON d.resident_user_id = r.user_id
+        WHERE r.user_id = ?
+        """,
+        (resident_user_id,),
+    ).fetchone()
+    if row is None:
+        return False, None
+    if row["blob_resident_id"] is None:
+        return True, None
+    return True, metadata_from_row(row, "identity_document_")
+
+
 def load_identity_metadata(
     connection: sqlite3.Connection, resident_user_id: str
 ) -> IdentityMetadata | None:
     """Metadata when the blob row exists. None when the document is missing."""
-    blob = connection.execute(
-        "SELECT 1 FROM resident_identity_documents WHERE resident_user_id = ?",
-        (resident_user_id,),
-    ).fetchone()
-    if blob is None:
-        return None
-    row = connection.execute(
-        """
-        SELECT
-          identity_document_kind,
-          identity_document_note,
-          identity_document_original_name,
-          identity_document_content_type,
-          identity_document_uploaded_at,
-          identity_document_uploaded_by
-        FROM residents
-        WHERE user_id = ?
-        """,
-        (resident_user_id,),
-    ).fetchone()
-    return metadata_from_row(row, "identity_document_")
+    _exists, meta = load_identity_state(connection, resident_user_id)
+    return meta
 
 
 def metadata_from_row(row: sqlite3.Row | None, prefix: str) -> IdentityMetadata | None:
@@ -229,21 +238,40 @@ def metadata_from_row(row: sqlite3.Row | None, prefix: str) -> IdentityMetadata 
     )
 
 
-def load_identity_file(
+def load_identity_file_state(
     connection: sqlite3.Connection, resident_user_id: str
-) -> tuple[bytes, str] | None:
-    blob = connection.execute(
+) -> tuple[bool, tuple[bytes, str] | None]:
+    """Return (resident_exists, (content_bytes, content_type) | None) in one query."""
+    row = connection.execute(
         """
-        SELECT content
-        FROM resident_identity_documents
-        WHERE resident_user_id = ?
+        SELECT
+          d.content,
+          r.identity_document_kind,
+          r.identity_document_note,
+          r.identity_document_original_name,
+          r.identity_document_content_type,
+          r.identity_document_uploaded_at,
+          r.identity_document_uploaded_by
+        FROM residents AS r
+        LEFT JOIN resident_identity_documents AS d
+          ON d.resident_user_id = r.user_id
+        WHERE r.user_id = ?
         """,
         (resident_user_id,),
     ).fetchone()
-    meta = load_identity_metadata(connection, resident_user_id)
-    if blob is None or meta is None:
-        return None
-    return documents.stored_bytes(blob["content"]), meta.content_type
+    if row is None:
+        return False, None
+    meta = metadata_from_row(row, "identity_document_") if row["content"] is not None else None
+    if meta is None:
+        return True, None
+    return True, (documents.stored_bytes(row["content"]), meta.content_type)
+
+
+def load_identity_file(
+    connection: sqlite3.Connection, resident_user_id: str
+) -> tuple[bytes, str] | None:
+    _exists, loaded = load_identity_file_state(connection, resident_user_id)
+    return loaded
 
 
 def clear_identity_document(connection: sqlite3.Connection, resident_user_id: str) -> None:

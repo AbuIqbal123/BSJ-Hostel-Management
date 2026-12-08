@@ -14,20 +14,18 @@ from app.shared.page import PageDep
 from app.shared import clock
 from app.shared.schemas import Destination, DestinationList
 from app.shared.auth.routes import AccountDep, ConnectionDep
-from app.shared.db import hall_settings
 from app.shared.errors import ApiError
 from app.residents.home.routes import ResidentDep
 from app.residents.outings.transitions import move_outings
 from app.residents.outings.records import (
     OutingBody,
     can_modify_outing,
-    return_is_taken,
     expire_passed_plans,
     hours_refusal,
     load_current_outing,
-    load_outing,
     list_upcoming_page,
     ordinary_window_is_open,
+    outing_from_row,
     qr_window,
     record_outing,
 )
@@ -75,17 +73,99 @@ _WINDOW_MESSAGE = {
 }
 
 
-def _destination(connection: sqlite3.Connection, destination_id: str) -> sqlite3.Row:
-    row = connection.execute(
+def _remembered_place_from_row(
+    row: sqlite3.Row, body: PlanOutingRequest
+) -> tuple[str | None, str]:
+    if row["destination_id"] is None:
+        raise ApiError(422, "validation_error", "Choose a destination from the list.")
+    if row["destination_is_other"]:
+        place = (body.destination_text or "").strip()
+        if not place:
+            raise ApiError(422, "validation_error", "Destination text is required.")
+        return None, place
+    return row["destination_id"], row["destination_name"]
+
+
+def _settings_and_destination(
+    connection: sqlite3.Connection, destination_id: str
+) -> sqlite3.Row:
+    return connection.execute(
         """
-        SELECT id, name, is_other, is_active
-        FROM destinations
-        WHERE id = ? AND is_active = 1
+        SELECT
+          h.grace_minutes,
+          h.summer_outing_start,
+          h.summer_outing_end,
+          h.winter_outing_start,
+          h.winter_outing_end,
+          h.summer_season_start,
+          h.winter_season_start,
+          d.id AS destination_id,
+          d.name AS destination_name,
+          d.is_other AS destination_is_other
+        FROM hall_settings AS h
+        LEFT JOIN destinations AS d ON d.id = ? AND d.is_active = 1
+        WHERE h.id = 'hall'
         """,
         (destination_id,),
     ).fetchone()
-    if row is None:
-        raise ApiError(422, "validation_error", "Choose a destination from the list.")
+
+
+def _open_window_rows(connection: sqlite3.Connection, resident_id: str) -> list[sqlite3.Row]:
+    return connection.execute(
+        """
+        SELECT id, type, status, starts_at, expected_return_at, exited_at, hall_date
+        FROM outings
+        WHERE resident_id = ? AND status IN ('planned', 'outside')
+        """,
+        (resident_id,),
+    ).fetchall()
+
+
+def _own_outing(connection: sqlite3.Connection, outing_id: str, resident_id: str) -> sqlite3.Row:
+    row = connection.execute(
+        """
+        SELECT id, resident_id, permission_id, type, status, place,
+               starts_at, expected_return_at, grace_ends_at, exited_at, created_at
+        FROM outings
+        WHERE id = ?
+        """,
+        (outing_id,),
+    ).fetchone()
+    if row is None or row["resident_id"] != resident_id:
+        raise ApiError(404, "not_found", "That record was not found.")
+    return row
+
+
+def _own_outing_with_context(
+    connection: sqlite3.Connection,
+    outing_id: str,
+    resident_id: str,
+    destination_id: str,
+) -> sqlite3.Row:
+    row = connection.execute(
+        """
+        SELECT
+          o.id, o.resident_id, o.permission_id, o.type, o.status, o.place,
+          o.starts_at, o.expected_return_at, o.exited_at, o.created_at,
+          h.grace_minutes,
+          h.summer_outing_start,
+          h.summer_outing_end,
+          h.winter_outing_start,
+          h.winter_outing_end,
+          h.summer_season_start,
+          h.winter_season_start,
+          d.id AS destination_id,
+          d.name AS destination_name,
+          d.is_other AS destination_is_other
+        FROM outings AS o
+        CROSS JOIN hall_settings AS h
+        LEFT JOIN destinations AS d ON d.id = ? AND d.is_active = 1
+        WHERE o.id = ? AND h.id = 'hall'
+        """,
+        (destination_id, outing_id),
+    ).fetchone()
+    if row is None or row["resident_id"] != resident_id:
+        raise ApiError(404, "not_found", "That record was not found.")
     return row
 
 
@@ -121,30 +201,6 @@ def _require_ordinary_times(
     return start, moment
 
 
-def _remembered_place(connection: sqlite3.Connection, body: PlanOutingRequest) -> tuple[str | None, str]:
-    destination = _destination(connection, body.destination_id)
-    if destination["is_other"]:
-        place = (body.destination_text or "").strip()
-        if not place:
-            raise ApiError(422, "validation_error", "Destination text is required.")
-        return None, place
-    return destination["id"], destination["name"]
-
-
-def _own_outing(connection: sqlite3.Connection, outing_id: str, resident_id: str) -> sqlite3.Row:
-    row = connection.execute(
-        """
-        SELECT id, resident_id, type, status, place, starts_at, expected_return_at, exited_at
-        FROM outings
-        WHERE id = ?
-        """,
-        (outing_id,),
-    ).fetchone()
-    if row is None or row["resident_id"] != resident_id:
-        raise ApiError(404, "not_found", "That record was not found.")
-    return row
-
-
 def _refuse_unless_changeable(row: sqlite3.Row, now: datetime) -> None:
     if row["status"] == "outside":
         raise ApiError(409, "already_outside", "You are already outside.")
@@ -173,11 +229,11 @@ def plan_outing(
 ) -> OutingBody:
     now = clock.utc_now()
     now_text = clock.format_instant(now)
-    settings = hall_settings(connection)
+    settings = _settings_and_destination(connection, body.destination_id)
     _start, moment = _require_ordinary_times(body, settings, now_text)
-    destination_id, place = _remembered_place(connection, body)
-    expire_passed_plans(connection, account.id, now_text)
-    expire_passed_permissions(connection, now_text, resident_id=account.id)
+    destination_id, place = _remembered_place_from_row(settings, body)
+    plans_expired = expire_passed_plans(connection, account.id, now_text)
+    perms_expired = expire_passed_permissions(connection, now_text, resident_id=account.id)
     day = clock.hall_local_date(moment)
     opening, _, _ = qr_window(
         outing_type="ordinary",
@@ -187,15 +243,18 @@ def plan_outing(
         exited_at=None,
         now=now,
     )
-    if opening and ordinary_window_is_open(connection, account.id, now):
-        connection.commit()
+    open_rows = _open_window_rows(connection, account.id)
+    if opening and ordinary_window_is_open(connection, account.id, now, rows=open_rows):
+        if plans_expired or perms_expired:
+            connection.commit()
         raise ApiError(
             409,
             "outing_window_open",
             "You cannot start another outing while one is inside its window.",
         )
-    if return_is_taken(connection, account.id, body.expected_return_at):
-        connection.commit()
+    if any(r["expected_return_at"] == body.expected_return_at for r in open_rows):
+        if plans_expired or perms_expired:
+            connection.commit()
         raise ApiError(409, "return_already_planned", "You already have an outing ending at that time.")
     outing_id = str(uuid.uuid4())
     grace_ends_at = clock.format_instant(moment + timedelta(minutes=int(settings["grace_minutes"])))
@@ -233,7 +292,25 @@ def plan_outing(
         outing_id,
         f"{account.full_name} planned an outing to {place}.",
     )
-    return load_outing(connection, outing_id)
+    return outing_from_row(
+        {
+            "id": outing_id,
+            "permission_id": None,
+            "type": "ordinary",
+            "status": "planned",
+            "place": place,
+            "starts_at": body.starts_at,
+            "expected_return_at": body.expected_return_at,
+            "grace_ends_at": grace_ends_at,
+            "exited_at": None,
+            "exit_recorded_by_name": None,
+            "returned_at": None,
+            "return_recorded_by_name": None,
+            "created_at": now_text,
+        },
+        now=now,
+        now_text=now_text,
+    )
 
 
 @router.patch("/me/outings/{outing_id}", response_model=OutingBody)
@@ -245,19 +322,18 @@ def update_outing(
 ) -> OutingBody:
     now = clock.utc_now()
     now_text = clock.format_instant(now)
-    expire_passed_plans(connection, account.id, now_text)
-    expire_passed_permissions(connection, now_text, resident_id=account.id)
-    connection.commit()
-    outing = _own_outing(connection, outing_id, account.id)
+    plans_expired = expire_passed_plans(connection, account.id, now_text)
+    perms_expired = expire_passed_permissions(connection, now_text, resident_id=account.id)
+    if plans_expired or perms_expired:
+        connection.commit()
+    outing = _own_outing_with_context(connection, outing_id, account.id, body.destination_id)
     _refuse_unless_changeable(outing, now)
-    settings = hall_settings(connection)
-    _start, moment = _require_ordinary_times(body, settings, now_text)
-    destination_id, place = _remembered_place(connection, body)
-    if return_is_taken(
-        connection,
-        account.id,
-        body.expected_return_at,
-        except_outing_id=outing_id,
+    _start, moment = _require_ordinary_times(body, outing, now_text)
+    destination_id, place = _remembered_place_from_row(outing, body)
+    open_rows = _open_window_rows(connection, account.id)
+    if any(
+        r["id"] != outing_id and r["expected_return_at"] == body.expected_return_at
+        for r in open_rows
     ):
         raise ApiError(409, "return_already_planned", "You already have an outing ending at that time.")
     opening, _, _ = qr_window(
@@ -269,14 +345,14 @@ def update_outing(
         now=now,
     )
     if opening and ordinary_window_is_open(
-        connection, account.id, now, except_outing_id=outing_id
+        connection, account.id, now, except_outing_id=outing_id, rows=open_rows
     ):
         raise ApiError(
             409,
             "outing_window_open",
             "You cannot start another outing while one is inside its window.",
         )
-    grace_ends_at = clock.format_instant(moment + timedelta(minutes=int(settings["grace_minutes"])))
+    grace_ends_at = clock.format_instant(moment + timedelta(minutes=int(outing["grace_minutes"])))
     day = clock.hall_local_date(moment)
     changed = connection.execute(
         """
@@ -307,7 +383,25 @@ def update_outing(
         outing_id,
         f"{account.full_name} changed a planned outing to {place}.",
     )
-    return load_outing(connection, outing_id)
+    return outing_from_row(
+        {
+            "id": outing_id,
+            "permission_id": outing["permission_id"],
+            "type": "ordinary",
+            "status": "planned",
+            "place": place,
+            "starts_at": body.starts_at,
+            "expected_return_at": body.expected_return_at,
+            "grace_ends_at": grace_ends_at,
+            "exited_at": None,
+            "exit_recorded_by_name": None,
+            "returned_at": None,
+            "return_recorded_by_name": None,
+            "created_at": outing["created_at"],
+        },
+        now=now,
+        now_text=now_text,
+    )
 
 
 class CurrentOuting(BaseModel):
@@ -352,13 +446,14 @@ def current_outing(account: ResidentDep, connection: ConnectionDep) -> CurrentOu
 def cancel_outing(outing_id: str, account: ResidentDep, connection: ConnectionDep) -> OutingBody:
     now = clock.utc_now()
     now_text = clock.format_instant(now)
-    expire_passed_plans(connection, account.id, now_text)
-    expire_passed_permissions(connection, now_text, resident_id=account.id)
+    plans_expired = expire_passed_plans(connection, account.id, now_text)
+    perms_expired = expire_passed_permissions(connection, now_text, resident_id=account.id)
     # A passed plan is already cancelled. Keep that if this request is refused.
-    connection.commit()
+    if plans_expired or perms_expired:
+        connection.commit()
     outing = _own_outing(connection, outing_id, account.id)
     _refuse_unless_changeable(outing, now)
-    move_outings(
+    moved = move_outings(
         connection,
         from_statuses=("planned",),
         to_status="cancelled",
@@ -366,6 +461,8 @@ def cancel_outing(outing_id: str, account: ResidentDep, connection: ConnectionDe
         outing_id=outing["id"],
         fields={"cancelled_at": now_text},
     )
+    if not moved:
+        raise ApiError(409, "no_outing_planned", "There is no planned outing.")
     record_outing(
         connection,
         now_text,
@@ -374,4 +471,22 @@ def cancel_outing(outing_id: str, account: ResidentDep, connection: ConnectionDe
         outing["id"],
         f"{account.full_name} cancelled a planned outing to {outing['place']}.",
     )
-    return load_outing(connection, outing["id"])
+    return outing_from_row(
+        {
+            "id": outing["id"],
+            "permission_id": outing["permission_id"],
+            "type": outing["type"],
+            "status": "cancelled",
+            "place": outing["place"],
+            "starts_at": outing["starts_at"],
+            "expected_return_at": outing["expected_return_at"],
+            "grace_ends_at": outing["grace_ends_at"],
+            "exited_at": outing["exited_at"],
+            "exit_recorded_by_name": None,
+            "returned_at": None,
+            "return_recorded_by_name": None,
+            "created_at": outing["created_at"],
+        },
+        now=now,
+        now_text=now_text,
+    )

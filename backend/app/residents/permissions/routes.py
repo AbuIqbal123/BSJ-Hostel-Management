@@ -20,6 +20,7 @@ from app.residents.permissions.records import (
     expire_passed_permissions,
     list_own,
     load_permission,
+    permission_from_row,
     record_permission,
 )
 from app.residents.notifications.records import request_push
@@ -223,7 +224,21 @@ def submit_permission(
             )
         ],
     )
-    return load_permission(connection, permission_id)
+    return PermissionBody(
+        id=permission_id,
+        permission_type=fields.permission_type,
+        status="pending",
+        short_place=fields.short_place,
+        destination_detail=fields.destination_detail,
+        address=fields.address,
+        reason=fields.reason,
+        departure_at=fields.departure_at,
+        expected_return_at=fields.expected_return_at,
+        decision_note=None,
+        decided_at=None,
+        decided_by=None,
+        created_at=now_text,
+    )
 
 
 @router.patch("/me/permissions/{permission_id}", response_model=PermissionBody)
@@ -234,7 +249,7 @@ def update_permission(
     connection: ConnectionDep,
 ) -> PermissionBody:
     row = connection.execute(
-        "SELECT resident_id, status, type FROM permissions WHERE id = ?",
+        "SELECT resident_id, status, type, created_at FROM permissions WHERE id = ?",
         (permission_id,),
     ).fetchone()
     if row is None or row["resident_id"] != account.id:
@@ -285,7 +300,21 @@ def update_permission(
         permission_id,
         f"{account.full_name} changed a {fields.label} permission for {fields.short_place}.",
     )
-    return load_permission(connection, permission_id)
+    return PermissionBody(
+        id=permission_id,
+        permission_type=fields.permission_type,
+        status="pending",
+        short_place=fields.short_place,
+        destination_detail=fields.destination_detail,
+        address=fields.address,
+        reason=fields.reason,
+        departure_at=fields.departure_at,
+        expected_return_at=fields.expected_return_at,
+        decision_note=None,
+        decided_at=None,
+        decided_by=None,
+        created_at=row["created_at"],
+    )
 
 
 @router.get("/me/permissions/{permission_id}", response_model=PermissionBody)
@@ -295,12 +324,30 @@ def get_own_permission(
     connection: ConnectionDep,
 ) -> PermissionBody:
     row = connection.execute(
-        "SELECT resident_id FROM permissions WHERE id = ?",
-        (permission_id,),
+        """
+        SELECT
+          permissions.id,
+          permissions.type,
+          permissions.status,
+          permissions.short_place,
+          permissions.destination_detail,
+          permissions.address,
+          permissions.reason,
+          permissions.departure_at,
+          permissions.expected_return_at,
+          permissions.decision_note,
+          permissions.decided_at,
+          permissions.created_at,
+          decider.full_name AS decided_by
+        FROM permissions
+        LEFT JOIN users AS decider ON decider.id = permissions.decided_by
+        WHERE permissions.id = ? AND permissions.resident_id = ?
+        """,
+        (permission_id, account.id),
     ).fetchone()
-    if row is None or row["resident_id"] != account.id:
+    if row is None:
         raise ApiError(404, "not_found", "That record was not found.")
-    return load_permission(connection, permission_id)
+    return permission_from_row(row)
 
 
 @router.post("/me/permissions/{permission_id}/cancel", response_model=PermissionBody)
@@ -310,13 +357,7 @@ def cancel_permission(
     connection: ConnectionDep,
 ) -> PermissionBody:
     now_text = clock.format_instant(clock.utc_now())
-    row = connection.execute(
-        "SELECT resident_id FROM permissions WHERE id = ?",
-        (permission_id,),
-    ).fetchone()
-    if row is None or row["resident_id"] != account.id:
-        raise ApiError(404, "not_found", "That record was not found.")
-    expire_passed_permissions(
+    expired = expire_passed_permissions(
         connection,
         now_text,
         resident_id=account.id,
@@ -328,14 +369,18 @@ def cancel_permission(
         to_status="cancelled",
         updated_at=now_text,
         permission_id=permission_id,
+        resident_id=account.id,
     )
     updated = moved[0] if moved else None
     if updated is None:
         current = connection.execute(
-            "SELECT status FROM permissions WHERE id = ?",
+            "SELECT resident_id, status FROM permissions WHERE id = ?",
             (permission_id,),
         ).fetchone()
-        assert current is not None
+        if current is None or current["resident_id"] != account.id:
+            raise ApiError(404, "not_found", "That record was not found.")
+        if expired > 0:
+            connection.commit()
         if current["status"] == "in_use":
             raise ApiError(
                 409,

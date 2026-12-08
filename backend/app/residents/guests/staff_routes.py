@@ -19,16 +19,15 @@ from app.residents.guests.identity import (
     DECISION_REQUIRED,
     identity_file_response,
     identity_required,
-    identity_stored,
-    load_guest_identity,
-    load_guest_identity_file,
+    load_guest_identity_file_state,
+    load_guest_identity_state,
     missing_document,
 )
 from app.residents.guests.payment_evidence import (
     clear_evidence,
     display_filename,
     download_name,
-    load_evidence,
+    load_evidence_state,
     read_limited_evidence,
     save_evidence,
     sniff_content_type,
@@ -132,10 +131,9 @@ def read_guest_stay_identity(
     _account: OfficeDep,
     connection: ConnectionDep,
 ) -> dict:
-    stay = load_guest_stay(connection, guest_stay_id, today=clock.hall_local_date(clock.utc_now()))
-    if stay is None:
+    host_id, meta = load_guest_identity_state(connection, guest_stay_id)
+    if host_id is None:
         raise ApiError(404, "not_found", "That record was not found.")
-    meta = load_guest_identity(connection, guest_stay_id)
     if meta is None:
         raise missing_document()
     return meta.as_dict()
@@ -147,10 +145,9 @@ def download_guest_stay_identity(
     _account: OfficeDep,
     connection: ConnectionDep,
 ) -> Response:
-    stay = load_guest_stay(connection, guest_stay_id, today=clock.hall_local_date(clock.utc_now()))
-    if stay is None:
+    host_id, loaded = load_guest_identity_file_state(connection, guest_stay_id)
+    if host_id is None:
         raise ApiError(404, "not_found", "That record was not found.")
-    loaded = load_guest_identity_file(connection, guest_stay_id)
     if loaded is None:
         raise missing_document()
     content, content_type = loaded
@@ -168,9 +165,17 @@ def decide_guest_stay(
     now_text = clock.format_instant(clock.utc_now())
     existing = connection.execute(
         """
-        SELECT id, status, arrived_at, guest_name, host_resident_id
+        SELECT
+          guest_stays.id,
+          guest_stays.status,
+          guest_stays.arrived_at,
+          guest_stays.guest_name,
+          guest_stays.host_resident_id,
+          doc.guest_stay_id IS NOT NULL AS has_identity
         FROM guest_stays
-        WHERE id = ?
+        LEFT JOIN guest_stay_identity_documents AS doc
+          ON doc.guest_stay_id = guest_stays.id
+        WHERE guest_stays.id = ?
         """,
         (guest_stay_id,),
     ).fetchone()
@@ -189,7 +194,7 @@ def decide_guest_stay(
             "not_pending",
             "A guest stay cannot be rejected after the guest has arrived.",
         )
-    if not identity_stored(connection, guest_stay_id):
+    if not existing["has_identity"]:
         raise identity_required(DECISION_REQUIRED)
     try:
         status = apply_decision(
@@ -200,6 +205,8 @@ def decide_guest_stay(
             decision=body.decision,
             note=body.note,
             now_text=now_text,
+            host_resident_id=existing["host_resident_id"],
+            stay_status=existing["status"],
         )
     except GuestStayNotFoundError as exc:
         raise ApiError(404, "not_found", "That record was not found.") from exc
@@ -363,13 +370,9 @@ def download_guest_payment_evidence(
     _account: RegisterDep,
     connection: ConnectionDep,
 ) -> Response:
-    stay = connection.execute(
-        "SELECT id FROM guest_stays WHERE id = ?",
-        (guest_stay_id,),
-    ).fetchone()
-    if stay is None:
+    exists, loaded = load_evidence_state(connection, guest_stay_id)
+    if not exists:
         raise ApiError(404, "not_found", "That record was not found.")
-    loaded = load_evidence(connection, guest_stay_id)
     if loaded is None:
         raise ApiError(404, "not_found", "No payment evidence is stored for this stay.")
     content, content_type = loaded
@@ -388,10 +391,6 @@ def clear_guest_payment_evidence(
     connection: ConnectionDep,
 ) -> GuestStayBody:
     existing = _require_mutable_stay(connection, guest_stay_id)
-    had_evidence = existing["payment_evidence_uploaded_at"] is not None or connection.execute(
-        "SELECT 1 FROM guest_stay_payment_evidence WHERE guest_stay_id = ?",
-        (guest_stay_id,),
-    ).fetchone() is not None
     now_text = clock.format_instant(clock.utc_now())
     connection.execute(
         """
@@ -410,7 +409,8 @@ def clear_guest_payment_evidence(
         """,
         (now_text, guest_stay_id),
     )
-    clear_evidence(connection, guest_stay_id)
+    cleared = clear_evidence(connection, guest_stay_id)
+    had_evidence = existing["payment_evidence_uploaded_at"] is not None or cleared
     if had_evidence:
         record_guest_stay(
             connection,

@@ -80,39 +80,63 @@ def record_decision(
     )
 
 
-def record_late_outings(connection: sqlite3.Connection, now_text: str) -> list[PushJob]:
+def record_late_outings(
+    connection: sqlite3.Connection,
+    now_text: str,
+    *,
+    late_rows: list[sqlite3.Row] | None = None,
+) -> list[PushJob]:
     """Write one late row per outing that passed grace while she is out. Returns the pushes."""
-    rows = connection.execute(
-        f"""
-        SELECT outings.id, outings.resident_id, outings.grace_ends_at, outings.place,
-               users.full_name, rooms.label AS room_label
-        FROM outings
-        JOIN users ON users.id = outings.resident_id
-        JOIN residents ON residents.user_id = outings.resident_id
-        JOIN rooms ON rooms.id = residents.room_id
-        WHERE {LATE_NOW_CLAUSE}
-          AND NOT EXISTS (
-            SELECT 1 FROM resident_notifications
-            WHERE kind = 'resident_late' AND record_id = outings.id
-          )
-        """,
-        (now_text,),
-    ).fetchall()
-    jobs: list[PushJob] = []
-    for row in rows:
-        notification_id = str(uuid.uuid4())
-        cursor = connection.execute(
-            """
+    rows = (
+        late_rows
+        if late_rows is not None
+        else connection.execute(
+            f"""
+            SELECT outings.id, outings.resident_id, outings.grace_ends_at, outings.place,
+                   users.full_name, rooms.label AS room_label
+            FROM outings
+            JOIN users ON users.id = outings.resident_id
+            JOIN residents ON residents.user_id = outings.resident_id
+            JOIN rooms ON rooms.id = residents.room_id
+            WHERE {LATE_NOW_CLAUSE}
+              AND NOT EXISTS (
+                SELECT 1 FROM resident_notifications
+                WHERE kind = 'resident_late' AND record_id = outings.id
+              )
+            """,
+            (now_text,),
+        ).fetchall()
+    )
+    if not rows:
+        return []
+    by_outing = {row["id"]: row for row in rows}
+    inserted_ids: dict[str, str] = {}
+    for start in range(0, len(rows), 100):
+        chunk = rows[start : start + 100]
+        placeholders = ", ".join(
+            "(?, ?, 'resident_late', ?, '', NULL, ?)" for _ in chunk
+        )
+        params: list[object] = []
+        for row in chunk:
+            params.extend(
+                (str(uuid.uuid4()), row["resident_id"], row["id"], row["grace_ends_at"])
+            )
+        returned = connection.execute(
+            f"""
             INSERT INTO resident_notifications (
               id, resident_id, kind, record_id, actor_user_id, decision, created_at
             )
-            VALUES (?, ?, 'resident_late', ?, '', NULL, ?)
+            VALUES {placeholders}
             ON CONFLICT (kind, record_id, resident_id, actor_user_id) DO NOTHING
+            RETURNING id, record_id
             """,
-            (notification_id, row["resident_id"], row["id"], row["grace_ends_at"]),
-        )
-        if cursor.rowcount != 1:
-            continue
+            params,
+        ).fetchall()
+        for ret in returned:
+            inserted_ids[ret["record_id"]] = ret["id"]
+    jobs: list[PushJob] = []
+    for outing_id, notification_id in inserted_ids.items():
+        row = by_outing[outing_id]
         jobs.append(
             PushJob(
                 title="You are late",
@@ -159,32 +183,40 @@ def record_roommate_requests(
     now_text: str,
 ) -> list[PushJob]:
     """One inbox row and one push per current roommate. The push id is that row."""
+    if not roommate_user_ids:
+        return []
     sentence = "Your roommate has requested a guest stay"
     quieter = _guest_quieter(guest_name, guest_start_date, guest_end_date)
-    jobs: list[PushJob] = []
-    for roommate_id in roommate_user_ids:
-        notification_id = str(uuid.uuid4())
+    pairs = [(roommate_id, str(uuid.uuid4())) for roommate_id in roommate_user_ids]
+    for start in range(0, len(pairs), 100):
+        chunk = pairs[start : start + 100]
+        placeholders = ", ".join(
+            "(?, ?, 'guest_stay_roommate_requested', ?, '', NULL, ?)" for _ in chunk
+        )
+        params: list[object] = []
+        for roommate_id, notification_id in chunk:
+            params.extend((notification_id, roommate_id, record_id, now_text))
         connection.execute(
-            """
+            f"""
             INSERT INTO resident_notifications (
               id, resident_id, kind, record_id, actor_user_id, decision, created_at
-            ) VALUES (?, ?, 'guest_stay_roommate_requested', ?, '', NULL, ?)
+            ) VALUES {placeholders}
             """,
-            (notification_id, roommate_id, record_id, now_text),
+            params,
         )
-        jobs.append(
-            PushJob(
-                title=sentence,
-                body=sentence,
-                subtitle=quieter,
-                kind="guest_stay_roommate_requested",
-                record_id=record_id,
-                resident_id=roommate_id,
-                notification_id=notification_id,
-                user_ids=(roommate_id,),
-            )
+    return [
+        PushJob(
+            title=sentence,
+            body=sentence,
+            subtitle=quieter,
+            kind="guest_stay_roommate_requested",
+            record_id=record_id,
+            resident_id=roommate_id,
+            notification_id=notification_id,
+            user_ids=(roommate_id,),
         )
-    return jobs
+        for roommate_id, notification_id in pairs
+    ]
 
 
 def _decision_word(decision: str) -> str:
@@ -216,17 +248,23 @@ def record_roommate_decision(
         """
         INSERT INTO resident_notifications (
           id, resident_id, kind, record_id, actor_user_id, decision, created_at
-        ) VALUES (?, ?, 'guest_stay_roommate_decided', ?, ?, ?, ?)
+        ) VALUES
+          (?, ?, 'guest_stay_roommate_decided', ?, ?, ?, ?),
+          (?, ?, 'guest_stay_roommate_recorded', ?, '', ?, ?)
         """,
-        (host_notice, host_resident_id, record_id, actor_user_id, decision, now_text),
-    )
-    connection.execute(
-        """
-        INSERT INTO resident_notifications (
-          id, resident_id, kind, record_id, actor_user_id, decision, created_at
-        ) VALUES (?, ?, 'guest_stay_roommate_recorded', ?, '', ?, ?)
-        """,
-        (own_notice, actor_user_id, record_id, decision, now_text),
+        (
+            host_notice,
+            host_resident_id,
+            record_id,
+            actor_user_id,
+            decision,
+            now_text,
+            own_notice,
+            actor_user_id,
+            record_id,
+            decision,
+            now_text,
+        ),
     )
     return [
         PushJob(

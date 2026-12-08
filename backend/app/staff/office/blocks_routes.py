@@ -70,9 +70,16 @@ def create_block(
         block_id,
         f"{account.full_name} created block {code}.",
     )
-    created = load_block(connection, block_id)
-    assert created is not None
-    return created
+    return Block(
+        id=block_id,
+        code=code,
+        name=name,
+        floors=body.floors,
+        room_count=body.room_count,
+        rooms_on_file=0,
+        beds_per_room=body.beds_per_room,
+        status="active",
+    )
 
 
 @router.patch("/blocks/{block_id}", response_model=Block)
@@ -142,6 +149,4 @@ def update_block(
         f"{account.full_name} updated block {current.code}.",
         detail,
     )
-    updated = load_block(connection, block_id)
-    assert updated is not None
-    return updated
+    return current.model_copy(update=changes)
