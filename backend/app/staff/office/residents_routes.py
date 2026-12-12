@@ -37,6 +37,7 @@ _ROOM_FULL = "This room already has as many residents as it has beds."
 _ROOM_INACTIVE = "That room is not in use."
 _NOT_CLEARABLE = {
     "room_id",
+    "phone",
     "guardian_name",
     "guardian_phone",
     "status",

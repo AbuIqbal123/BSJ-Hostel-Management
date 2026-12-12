@@ -7190,13 +7190,11 @@ components:
           type: string
           format: uuid
         phone:
-          oneOf:
-            - type: string
-              pattern: "^\\+[1-9][0-9]{7,14}$"
-            - type: "null"
+          type: string
+          pattern: "^\\+91[0-9]{10}$"
           description: >
-            The resident's own phone. Set to null to clear. Same E.164 pattern
-            as guardian_phone when present.
+            The resident's own phone. An Indian mobile, +91 and exactly 10
+            digits, the same as on signup. It cannot be cleared.
           example: "+919811112222"
         guardian_name:
           type: string
@@ -7204,7 +7202,7 @@ components:
           maxLength: 120
         guardian_phone:
           type: string
-          pattern: "^\\+[1-9][0-9]{7,14}$"
+          pattern: "^\\+91[0-9]{10}$"
         status:
           $ref: "#/components/schemas/AccountStatus"
 

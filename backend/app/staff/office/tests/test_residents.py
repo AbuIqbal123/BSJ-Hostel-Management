@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.shared.auth.password_rules import INDIAN_MOBILE_MESSAGE
 from app.shared.testing_env import role_credential
 
 ARTIFACT = Path(__file__).resolve().parent / "artifacts" / "admin-residents.json"
@@ -423,9 +424,28 @@ def test_null_resident_fields_and_retired_room(
             headers=headers,
             json={"phone": None},
         )
-        assert cleared_phone.status_code == 200
-        assert cleared_phone.json()["phone"] is None
-        assert cleared_phone.json()["full_name"] == "Aisha Khan"
+        assert_error(cleared_phone, 422, "validation_error")
+        assert cleared_phone.json()["error"]["message"] == "Phone is required."
+
+        for field in ("phone", "guardian_phone"):
+            foreign = client.patch(
+                f"/api/v1/admin/residents/{AISHA_ID}",
+                headers=headers,
+                json={field: "+447911123456"},
+            )
+            assert_error(foreign, 422, "validation_error")
+            assert foreign.json()["error"]["details"] == {"field": field}
+            assert foreign.json()["error"]["message"] == INDIAN_MOBILE_MESSAGE
+
+        indian = client.patch(
+            f"/api/v1/admin/residents/{AISHA_ID}",
+            headers=headers,
+            json={"phone": "+919811112222", "guardian_phone": "+919876543210"},
+        )
+        assert indian.status_code == 200
+        assert indian.json()["phone"] == "+919811112222"
+        assert indian.json()["guardian_phone"] == "+919876543210"
+        assert indian.json()["full_name"] == "Aisha Khan"
 
         moved = client.patch(
             f"/api/v1/admin/residents/{AISHA_ID}",

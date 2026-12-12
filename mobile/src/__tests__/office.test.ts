@@ -221,6 +221,13 @@ describe("hall office display", () => {
       {},
     );
     expect(residentPatch(RESIDENT, draft())).toEqual({});
+    expect(residentPatch(RESIDENT, draft({ phone: "" }))).toBe("Enter her phone: +91 and 10 digits");
+    expect(residentPatch(RESIDENT, draft({ phone: "+447911123456" }))).toBe("Enter her phone: +91 and 10 digits");
+    expect(residentPatch(RESIDENT, draft({ guardianPhone: "+447911123456" }))).toBe(
+      "Enter the guardian phone: +91 and 10 digits",
+    );
+    expect(residentPatch(RESIDENT, draft({ phone: " +919833334444 " }))).toEqual({ phone: "+919833334444" });
+    expect(residentPatch({ ...RESIDENT, phone: null }, draft({ phone: "" }))).toEqual({});
     const account = readResident({
       id: RESIDENT.id,
       full_name: RESIDENT.fullName,
