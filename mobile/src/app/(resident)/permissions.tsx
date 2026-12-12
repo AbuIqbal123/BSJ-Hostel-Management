@@ -1,8 +1,10 @@
 import { useCallback, useRef, useState } from "react";
-import { router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect, useNavigation } from "expo-router";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { goBackOr } from "@/back";
+import { BackButton } from "@/components/back-button";
 import { FilterMark } from "@/components/filter-chip";
 import { FilterChipRow } from "@/components/filter-chip-row";
 import { HallButton } from "@/components/hall-button";
@@ -121,6 +123,7 @@ export default function PermissionsScreen() {
   const colors = useHallColors();
   const insets = useSafeAreaInsets();
   const { loadPermissions, loadGuestStays, loadAwaitingGuestStays } = useSession();
+  const navigation = useNavigation();
   const [tab, setTab] = useState<RequestTab>("late_night");
   const measured = useRef({ content: 0, view: 0 });
   const permissions = useListPage<HallPermission>({
@@ -218,7 +221,8 @@ export default function PermissionsScreen() {
         }
       }}
     >
-      <Text style={[text.hallName, styles.title, { color: colors.ink }]}>Permissions</Text>
+      <BackButton onPress={() => goBackOr(navigation, "/plan")} />
+      <Text style={[text.hallName, styles.title, { color: colors.ink }]}>Special permission</Text>
       <View>
         <SettingsRow label="Request late-night" color={colors.ink} chevron onPress={() => openForm("late_night")} />
         <RowHairline />

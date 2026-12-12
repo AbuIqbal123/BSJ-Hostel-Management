@@ -65,7 +65,7 @@ export async function dismissSavePassword(screen: Screen) {
  */
 export const ordinaryOuting = { leave: "10:00 AM", back: "4:00 PM" };
 
-/** Tabs carry `tab-<route>` test ids (resident: home, pass, permissions, settings; staff: index, scan, requests, settings). */
+/** Tabs carry `tab-<route>` test ids (resident: home, plan, pass, settings; staff: index, scan, requests, settings). */
 export function tab(screen: Screen, route: string) {
   return screen.getByTestId(`tab-${route}`);
 }
