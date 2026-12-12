@@ -48,6 +48,10 @@ describe("resident tabs", () => {
     expect(residents).toMatch(/<DenseRow[\s\S]*?\bchevron\b/);
   });
 
+  it("does not repeat a request action in the empty state", () => {
+    expect(source("permissions.tsx")).not.toContain("actionLabel");
+  });
+
   it("keeps special permission reachable from Settings as a pushed screen", () => {
     expect(source("(tabs)/settings.tsx")).toContain('router.push("/permissions")');
     expect(fs.existsSync(path.join(RESIDENT, "permissions.tsx"))).toBe(true);

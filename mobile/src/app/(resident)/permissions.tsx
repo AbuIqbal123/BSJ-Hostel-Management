@@ -189,7 +189,6 @@ export default function PermissionsScreen() {
   const refreshing = permissions.refreshing || stays.refreshing || awaiting.refreshing || older.refreshing;
   const emptyCopy =
     tab === "guest" ? "No upcoming guests" : tab === "home_going" ? "No home-going requests" : "No late-night requests";
-  const emptyAction = tab === "guest" ? "Request guest stay" : tab === "home_going" ? "Request home going" : "Request late-night";
 
   // Older stays load only when she asks, so the tab opens on what is still ahead.
   const showOlder = () => {
@@ -264,17 +263,7 @@ export default function PermissionsScreen() {
           ) : null
         }
         empty={
-          <EmptyState
-            message={emptyCopy}
-            actionLabel={emptyAction}
-            onAction={() => {
-              if (tab === "guest") {
-                router.push("/guest");
-                return;
-              }
-              openForm(tab);
-            }}
-          />
+          <EmptyState message={emptyCopy} />
         }
         footer={
           tab === "guest" ? (
