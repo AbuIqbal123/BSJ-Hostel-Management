@@ -107,7 +107,7 @@ export default function IdentityDocumentScreen() {
       </Text>
       <Text style={[text.label, { color: colors.inkSoft }]}>Student ID</Text>
       <Text style={[text.caption, { color: colors.inkSoft }]}>
-        Upload a photo or file of your student ID card.
+        Upload a photo or file of your student ID card
       </Text>
       <DocumentUploadControl
         label="Upload document"

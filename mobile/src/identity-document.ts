@@ -10,7 +10,7 @@ export type IdentityKind = "aadhaar" | "student_id" | "passport";
 export const IDENTITY_DOCUMENT_REQUIRED_CODE = "identity_document_required";
 
 /** The prompt shown when a resident with no document reaches Home or Profile. */
-export const IDENTITY_DOCUMENT_REQUIRED_MESSAGE = "Upload your student ID to use the hall.";
+export const IDENTITY_DOCUMENT_REQUIRED_MESSAGE = "Upload your student ID to use the hall";
 
 export function isIdentityDocumentRequired(code: string | null): boolean {
   return code === IDENTITY_DOCUMENT_REQUIRED_CODE;
