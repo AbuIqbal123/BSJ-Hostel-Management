@@ -32,6 +32,14 @@ describe("resident tabs", () => {
     expect(plan).toContain('router.push("/permissions")');
   });
 
+  it("keeps Home a view with no plan form", () => {
+    const home = source("(tabs)/home.tsx");
+    expect(home).not.toContain("Plan an outing");
+    expect(home).not.toMatch(/Confirm|planOuting|ChoiceField|WhenField/);
+    expect(home).toContain("homePlace(result.home)");
+    expect(home).toContain("Upcoming outings");
+  });
+
   it("keeps special permission reachable from Settings as a pushed screen", () => {
     expect(source("(tabs)/settings.tsx")).toContain('router.push("/permissions")');
     expect(fs.existsSync(path.join(RESIDENT, "permissions.tsx"))).toBe(true);

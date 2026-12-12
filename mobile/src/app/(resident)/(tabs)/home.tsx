@@ -11,6 +11,7 @@ import { formatWhenParts, hallNow } from "@/format-when";
 import { onHallRefresh } from "@/hall-refresh";
 import { IDENTITY_DOCUMENT_REQUIRED_MESSAGE, isIdentityDocumentRequired } from "@/identity-document";
 import { setBadge } from "@/push";
+import { homePlace } from "@/resident-client";
 import { syncResidentReminders } from "@/return-reminders";
 import { welcomeName } from "@/person-name";
 import { outingLocked, takeOutingLeft, useSession, type UpcomingOuting } from "@/session";
@@ -105,7 +106,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { user, loadResidentHome } = useSession();
   const [fullName, setFullName] = useState<string | null>(null);
-  const [roomLabel, setRoomLabel] = useState<string | null>(null);
+  const [place, setPlace] = useState<string | null>(null);
   const [out, setOut] = useState(false);
   const [upcoming, setUpcoming] = useState<UpcomingOuting[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -132,7 +133,7 @@ export default function HomeScreen() {
       setHomeError(null);
       setHomeErrorCode(null);
       setFullName(result.home.fullName);
-      setRoomLabel(result.home.roomLabel);
+      setPlace(homePlace(result.home));
       setOut(result.home.out);
       setUpcoming(result.home.upcoming);
       setNotificationsUnread(result.home.notificationsUnread);
@@ -196,7 +197,6 @@ export default function HomeScreen() {
     return null;
   }
 
-  const room = roomLabel && roomLabel.length > 0 ? roomLabel : null;
   const rows = (items: UpcomingOuting[]) =>
     items.map((item) => <OutingFrame key={item.id} item={item} />);
 
@@ -217,9 +217,9 @@ export default function HomeScreen() {
             </Text>
             <Bell count={notificationsUnread} href="/notifications" />
           </View>
-          {room ? (
+          {place ? (
             <Text selectable style={[text.body, { color: colors.inkSoft }]}>
-              {room}
+              {place}
             </Text>
           ) : null}
         </View>
