@@ -19,6 +19,7 @@ import {
   readActivity,
   readSummary,
   readsRegister,
+  requestsNote,
   trimStop,
   type GateEvent,
   type RegisterSummary,
@@ -31,7 +32,7 @@ function StatCard({ count, label, note, onPress }: { count: number; label: strin
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${count} ${label}. ${note}`}
+      accessibilityLabel={note ? `${count} ${label}. ${note}` : `${count} ${label}`}
       onPress={onPress}
       style={({ pressed }) => [
         styles.stat,
@@ -45,9 +46,11 @@ function StatCard({ count, label, note, onPress }: { count: number; label: strin
       <Text numberOfLines={1} style={[styles.label, { color: colors.ink }]}>
         {label}
       </Text>
-      <Text numberOfLines={1} style={[styles.note, { color: colors.inkFaint }]}>
-        {note}
-      </Text>
+      {note ? (
+        <Text numberOfLines={1} style={[styles.note, { color: colors.inkFaint }]}>
+          {note}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -137,7 +140,7 @@ export default function StaffHomeScreen() {
           <StatCard
             count={requests}
             label="Requests"
-            note={`${summary?.pendingPermissions ?? 0} + ${summary?.pendingGuests ?? 0} guests`}
+            note={requestsNote(summary?.pendingPermissions ?? 0, summary?.pendingGuests ?? 0)}
             onPress={() => router.push("/staff/requests")}
           />
         </View>
