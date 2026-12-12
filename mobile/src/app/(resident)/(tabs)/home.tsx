@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import Feather from "@expo/vector-icons/Feather";
 import { router, useFocusEffect } from "expo-router";
 import { AppState, InteractionManager, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeIn, FadeOut, LinearTransition, ReduceMotion } from "react-native-reanimated";
@@ -68,15 +69,19 @@ function leaveIsToday(item: UpcomingOuting): boolean {
 function OutingRow({ item }: { item: UpcomingOuting }) {
   const colors = useHallColors();
   const when = outingWhen(item);
+  const editable = item.canModify && !outingLocked(item.id);
   const lines = (
-    <View style={styles.rowLines}>
-      <Text style={[styles.place, { color: colors.ink }]}>{item.place}</Text>
-      <Text style={[text.body, { color: colors.inkSoft }]}>{when.day}</Text>
-      {when.span ? <Text style={[text.mono, { color: colors.ink }]}>{when.span}</Text> : null}
+    <View style={styles.rowTop}>
+      <View style={styles.rowLines}>
+        <Text style={[styles.place, { color: colors.ink }]}>{item.place}</Text>
+        <Text style={[text.body, { color: colors.inkSoft }]}>{when.day}</Text>
+        {when.span ? <Text style={[text.mono, { color: colors.ink }]}>{when.span}</Text> : null}
+      </View>
+      {editable ? <Feather name="chevron-right" size={18} color={colors.inkFaint} /> : null}
     </View>
   );
   const shell = [styles.outing, { backgroundColor: colors.surface, borderColor: colors.line }];
-  if (!item.canModify || outingLocked(item.id)) {
+  if (!editable) {
     return <View style={shell}>{lines}</View>;
   }
   return (
@@ -306,7 +311,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 12,
   },
-  rowLines: { gap: 4 },
+  rowTop: { flexDirection: "row", alignItems: "center", gap: 12 },
+  rowLines: { flex: 1, gap: 4 },
   place: {
     fontFamily: "SourceSerif4_600SemiBold",
     fontSize: 17,

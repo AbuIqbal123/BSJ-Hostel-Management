@@ -40,6 +40,14 @@ describe("resident tabs", () => {
     expect(home).toContain("Upcoming outings");
   });
 
+  it("shows a chevron on rows that open another screen", () => {
+    expect(source("(tabs)/home.tsx")).toContain('name="chevron-right"');
+    const dense = fs.readFileSync(path.resolve(__dirname, "..", "components", "dense-row.tsx"), "utf8");
+    expect(dense).toContain('name="chevron-right"');
+    const residents = fs.readFileSync(path.resolve(__dirname, "..", "app", "staff", "office", "residents.tsx"), "utf8");
+    expect(residents).toMatch(/<DenseRow[\s\S]*?\bchevron\b/);
+  });
+
   it("keeps special permission reachable from Settings as a pushed screen", () => {
     expect(source("(tabs)/settings.tsx")).toContain('router.push("/permissions")');
     expect(fs.existsSync(path.join(RESIDENT, "permissions.tsx"))).toBe(true);

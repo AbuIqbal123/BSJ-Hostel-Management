@@ -73,6 +73,7 @@ export default function OfficeResidents() {
               late={resident.status === "suspended"}
               first={index === 0}
               last={index === all.length - 1}
+              chevron
               onPress={() => router.push({ pathname: "/staff/office/resident", params: { id: resident.id } })}
             />
           ))}
