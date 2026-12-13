@@ -16,9 +16,9 @@ describe('resident', { tags: ['resident'] }, () => {
   });
 
   test('signs in to Home', async ({ screen }) => {
-    // The home pressable groups its children, so these words are one accessible name.
-    await expect(screen.getByText(/Plan an outing/)).toBeVisible();
+    await expect(screen.getByText(/Welcome/)).toBeVisible();
     await expect(screen.getByText(/Notifications/)).toBeVisible();
+    await expect(tab(screen, 'plan')).toBeVisible();
   });
 
   test('hall pass tab shows the pass state', async ({ screen }) => {
@@ -27,8 +27,9 @@ describe('resident', { tags: ['resident'] }, () => {
     await expect(screen.getByText(/No pass right now|You have a planned outing/)).toBeVisible();
   });
 
-  test('permissions lists the three request kinds', async ({ screen }) => {
-    await tab(screen, 'permissions').tap();
+  test('special permission lists the three request kinds', async ({ screen }) => {
+    await tab(screen, 'plan').tap();
+    await screen.getByRole('button', /^Special permission/).tap();
     // The empty list repeats the selected kind, so the row at the top is the one to open.
     const lateNight = screen.getByRole('button', 'Request late-night').first();
     await expect(lateNight).toBeVisible();
@@ -39,9 +40,12 @@ describe('resident', { tags: ['resident'] }, () => {
   });
 
   test('plans an ordinary outing', async ({ screen }) => {
-    // Home groups Place, the chips, and Confirm into one name, so those taps are
-    // points on the iPhone 17 Home layout (402 by 874). The calendar is a real
-    // day button. The clocks open as wheels, starting at 7:00 AM.
+    // The Plan an outing tab groups Place, the chips, and Confirm into one name, so
+    // those taps are points on the iPhone 17 layout (402 by 874). The points were
+    // measured on Home before the form moved to its own tab; re-measure them on a
+    // simulator. The calendar is a real day button. The clocks open as wheels,
+    // starting at 7:00 AM.
+    await tab(screen, 'plan').tap();
     await screen.tapAt({ x: 201, y: 293 });
     await screen.tapAt({ x: 201, y: 447 });
     await screen.tapAt({ x: 80, y: 381 });

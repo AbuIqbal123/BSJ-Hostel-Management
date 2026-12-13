@@ -21,17 +21,17 @@ export default function ResidentTabs() {
         }}
       />
       <Tabs.Screen
-        name="pass"
+        name="plan"
         options={{
-          title: "Pass",
-          tabBarIcon: ({ color }) => <QrMark color={color} />,
+          title: "Plan an outing",
+          tabBarIcon: ({ color }) => <TabIcon name="calendar" color={color} />,
         }}
       />
       <Tabs.Screen
-        name="permissions"
+        name="pass"
         options={{
-          title: "Permissions",
-          tabBarIcon: ({ color }) => <TabIcon name="calendar" color={color} />,
+          title: "My hall pass",
+          tabBarIcon: ({ color }) => <QrMark color={color} />,
         }}
       />
       <Tabs.Screen

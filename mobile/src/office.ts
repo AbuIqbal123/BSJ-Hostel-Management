@@ -14,7 +14,7 @@ export {
   type HoursFields,
 } from "@/office-hours";
 
-const PHONE = /^\+[1-9][0-9]{7,14}$/;
+const INDIAN_MOBILE = /^\+91[0-9]{10}$/;
 
 export const LATE_PLACEHOLDERS = ["{resident_name}", "{room}", "{expected_return_local}", "{hall_name}"] as const;
 export const RETURN_PLACEHOLDERS = ["{resident_name}", "{room}", "{returned_at_local}", "{hall_name}"] as const;
@@ -113,9 +113,10 @@ export function templateProblem(template: string, placeholders: readonly string[
   return missing.length > 0 ? `Keep ${missing.join(", ")}` : null;
 }
 
-export function e164(value: string): string | null {
+/** Resident and guardian phones are Indian mobiles, as on signup. */
+export function indianMobile(value: string): string | null {
   const trimmed = value.trim();
-  return PHONE.test(trimmed) ? trimmed : null;
+  return INDIAN_MOBILE.test(trimmed) ? trimmed : null;
 }
 
 export type HallNotices = { late: string; back: string };
@@ -396,19 +397,20 @@ export type ResidentDraft = {
 };
 
 export function residentPatch(before: OfficeResident, draft: ResidentDraft): Json | string {
-  const phone = draft.phone.trim() === "" ? null : e164(draft.phone);
-  const guardianPhone = e164(draft.guardianPhone);
+  const phoneText = draft.phone.trim();
+  const phone = phoneText === "" ? null : phoneText;
+  const guardianPhone = draft.guardianPhone.trim();
   if (!draft.roomId) {
     return "Choose a room";
   }
-  if (draft.phone.trim() !== "" && !phone) {
-    return "Enter her phone with the country code";
+  if (phone !== before.phone && !indianMobile(phoneText)) {
+    return "Enter her phone: +91 and 10 digits";
   }
   if (draft.guardianName.trim().length < 1) {
     return "Enter the guardian's name";
   }
-  if (!guardianPhone) {
-    return "Enter the guardian phone with the country code";
+  if (guardianPhone !== before.guardianPhone && !indianMobile(guardianPhone)) {
+    return "Enter the guardian phone: +91 and 10 digits";
   }
   const body: Json = {};
   if (draft.roomId !== before.roomId) {

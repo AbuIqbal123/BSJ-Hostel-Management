@@ -11,6 +11,7 @@ from typing import Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.shared.auth.password_rules import IndianMobile
 from app.shared.errors import ApiError
 
 from app.shared.like import like_contains
@@ -553,9 +554,9 @@ class HallPass(BaseModel):
 class ResidentUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     room_id: str | None = None
-    phone: str | None = Field(default=None, pattern=r"^\+[1-9][0-9]{7,14}$")
+    phone: IndianMobile | None = None
     guardian_name: str | None = Field(default=None, min_length=1, max_length=120)
-    guardian_phone: str | None = Field(default=None, pattern=r"^\+[1-9][0-9]{7,14}$")
+    guardian_phone: IndianMobile | None = None
     status: AccountStatus | None = None
 
 

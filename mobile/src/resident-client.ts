@@ -74,6 +74,13 @@ export type ResidentHome = {
   approvedPermissions: HallPermission[] | null;
 };
 
+/** Home's place line: "Block A · Room A-1", or whichever part the hall returned. */
+export function homePlace(home: Pick<ResidentHome, "blockName" | "roomLabel">): string | null {
+  const room = home.roomLabel && home.roomLabel.length > 0 ? `Room ${home.roomLabel}` : null;
+  const parts = [home.blockName, room].filter((part): part is string => !!part && part.length > 0);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 /** `code` is the hall's error code when one was returned, so a screen can tell a resident with no identity document stored apart from a failed call. */
 export type ResidentHomeResult =
   | { error: string; code: string | null; home?: undefined }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 
-import { readResidentHome } from "@/resident-client";
+import { homePlace, readResidentHome } from "@/resident-client";
 
 const VALID_HOURS = {
   summer_outing_start: "06:00",
@@ -58,5 +58,14 @@ describe("readResidentHome wire-format contract", () => {
     expect(parsed?.permissionsRequested).toBe(0);
     expect(parsed?.notificationsUnread).toBe(0);
     expect(readResidentHome({ resident: { full_name: "", presence: "inside" } })).toBeNull();
+  });
+});
+
+describe("homePlace", () => {
+  it("names the block and the room on Home", () => {
+    expect(homePlace({ blockName: "Block A", roomLabel: "A-1" })).toBe("Block A · Room A-1");
+    expect(homePlace({ blockName: null, roomLabel: "A-1" })).toBe("Room A-1");
+    expect(homePlace({ blockName: "Block A", roomLabel: "" })).toBe("Block A");
+    expect(homePlace({ blockName: null, roomLabel: null })).toBeNull();
   });
 });

@@ -42,7 +42,8 @@ export default function ResidentLayout() {
     >
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="identity-document" />
-      <Stack.Screen name="plan" />
+      <Stack.Screen name="edit-outing" />
+      <Stack.Screen name="permissions" />
     </Stack>
   );
 }

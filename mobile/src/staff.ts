@@ -24,6 +24,15 @@ export {
   type ScanResult,
 } from "@/staff-gate";
 
+/** The Requests card note: "2 permissions · 1 guest", or nothing when both are zero. */
+export function requestsNote(permissions: number, guests: number): string {
+  const parts = [
+    permissions > 0 ? `${permissions} ${permissions === 1 ? "permission" : "permissions"}` : null,
+    guests > 0 ? `${guests} ${guests === 1 ? "guest" : "guests"}` : null,
+  ];
+  return parts.filter((part): part is string => part !== null).join(" · ");
+}
+
 export function homePath(role: HallRole): "/home" | "/staff" {
   return role === "resident" ? "/home" : "/staff";
 }

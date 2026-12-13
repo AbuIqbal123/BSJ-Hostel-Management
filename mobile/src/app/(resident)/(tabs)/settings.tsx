@@ -67,6 +67,12 @@ export default function SettingsScreen() {
         <SettingsRow label="Profile" color={colors.ink} chevron onPress={() => router.push("/profile")} />
         <SettingsRow label="History" color={colors.ink} chevron onPress={() => router.push("/history")} />
         <SettingsRow
+          label="Special permission"
+          color={colors.ink}
+          chevron
+          onPress={() => router.push("/permissions")}
+        />
+        <SettingsRow
           label="Change password"
           color={colors.ink}
           chevron

@@ -1,3 +1,4 @@
+import Feather from "@expo/vector-icons/Feather";
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -10,6 +11,8 @@ type DenseRowProps = {
   late?: boolean;
   first: boolean;
   last: boolean;
+  /** Shows a chevron on a row that opens another screen. */
+  chevron?: boolean;
   onPress?: () => void;
 };
 
@@ -24,6 +27,7 @@ export const DenseRow = memo(function DenseRow({
   late = false,
   first,
   last,
+  chevron = false,
   onPress,
 }: DenseRowProps) {
   const colors = useHallColors();
@@ -42,6 +46,7 @@ export const DenseRow = memo(function DenseRow({
       <Text numberOfLines={1} style={[styles.time, { color: late ? colors.danger : colors.inkFaint }]}>
         {time}
       </Text>
+      {chevron ? <Feather name="chevron-right" size={18} color={colors.inkFaint} /> : null}
     </View>
   );
   const shell = [
