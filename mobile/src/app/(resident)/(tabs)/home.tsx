@@ -278,6 +278,10 @@ export default function HomeScreen() {
               {rows(later)}
             </Animated.View>
           </Animated.View>
+        ) : loaded && !homeError ? (
+          <View style={[styles.upcoming, { borderTopColor: colors.line }]}>
+            <Text style={[text.body, { color: colors.inkSoft }]}>No upcoming outings</Text>
+          </View>
         ) : null}
       </View>
     </ScrollView>
