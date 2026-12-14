@@ -83,7 +83,9 @@
       [
         "@sentry/react-native/expo",
         {
-          "url": "https://sentry.io/"
+          "url": "https://sentry.io/",
+          "organization": "abu-iqbal",
+          "project": "bsj-mobile"
         }
       ]
     ],
