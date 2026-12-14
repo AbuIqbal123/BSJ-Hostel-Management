@@ -144,7 +144,7 @@ On a laptop, `.venv/bin/python scripts/create_provost.py --dev-defaults` creates
 
 Checks, lint, and the docs guard, from `backend/`: `.venv/bin/pytest`, `.venv/bin/ruff check .`, and `.venv/bin/python scripts/check_docs.py`. A push to `dev`, and a pull request, runs all three on GitHub, plus the phone typecheck, lint, tests, and `expo-doctor`, and a secret scan.
 
-Phone, from `mobile/`: `npx expo start`. Set `EXPO_PUBLIC_API_URL` when the phone should not use the default host.
+Phone, from `mobile/`: `npx expo start`. Set `EXPO_PUBLIC_API_URL` when the phone should not use the default host. The Sentry DSN comes from `EXPO_PUBLIC_SENTRY_DSN` in the `preview` and `production` env in `mobile/eas.json`. Set it in `mobile/.env` to test locally.
 
 ## Read next
 
