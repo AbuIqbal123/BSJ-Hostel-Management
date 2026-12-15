@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
+
 from app.shared.observability import (
     scrub_breadcrumb,
     scrub_event,
     scrub_message,
     scrub_transaction,
 )
+from app.shared.testing_env import fixture_password
 
 
 def test_scrub_message_redacts_auth_scheme_and_token() -> None:
@@ -148,7 +151,7 @@ def test_scrub_transaction_scrubs_names_spans_urls_and_drops_sensitive_fields() 
                     "http.query": "q=Maryam",
                     "url.query": "email=maryam@example.com",
                     "headers": {"Authorization": "Bearer topsecret", "Cookie": "c=1"},
-                    "body": '{"password":"secret"}',
+                    "body": json.dumps({"password": fixture_password("scrub")}),
                     "http.status_code": 200,
                 },
             },

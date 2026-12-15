@@ -12,9 +12,10 @@ A laptop writes the local SQLite file. To write the hosted hall, run this
 where the process is hosted (`RENDER=true` or Fly) and the Turso URL and token are already in the
 environment. Do not put the password or the token on the command line.
 
-On a laptop only, `--dev-defaults` creates username provost123 with password
-provost123. That flag refuses when ENVIRONMENT is production or when this
-process would open a Turso URL. The hidden prompt never accepts that password.
+On a laptop only, `--dev-defaults` creates the test provost provost123. Its
+password comes from BSJ_SEED_PASSWORD_PROVOST or BSJ_SEED_PASSWORD (never
+printed), or is generated and printed once. That flag refuses when
+ENVIRONMENT is production or when this process would open a Turso URL.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+from app.dev_seed import configured_password, generate_password  # noqa: E402
 from app.shared import clock  # noqa: E402
 from app.shared.auth.accounts import insert_user  # noqa: E402
 from app.shared.auth.password_rules import PASSWORD_CLASS_PATTERN, PASSWORD_CLASSES_MESSAGE  # noqa: E402
@@ -38,7 +40,6 @@ from app.shared.db import INTEGRITY_ERRORS, create_connection  # noqa: E402
 from app.shared.migrate import migrate  # noqa: E402
 
 DEV_PROVOST_USERNAME = "provost123"
-DEV_PROVOST_PASSWORD = "provost123"
 DEV_PROVOST_FULL_NAME = "Test Provost"
 
 
@@ -83,25 +84,26 @@ def create_first_provost(username: str, full_name: str, password: str) -> str:
     """Insert the first provost. Return `created` or `exists`."""
     if not password_is_strong(password):
         raise ValueError(PASSWORD_CLASSES_MESSAGE)
-    return _insert_provost(username, full_name, password, allow_dev_password=False)
+    return _insert_provost(username, full_name, password)
 
 
-def create_dev_provost() -> str:
-    """Insert the local test provost. Refuse production and a Turso URL."""
+def create_dev_provost() -> tuple[str, str | None]:
+    """Insert the local test provost. Refuse production and a Turso URL.
+
+    Return the result and the generated password, or None when the password
+    came from settings or no account was created.
+    """
     reason = dev_defaults_refusal()
     if reason is not None:
         raise RuntimeError(reason)
-    return _insert_provost(
-        DEV_PROVOST_USERNAME,
-        DEV_PROVOST_FULL_NAME,
-        DEV_PROVOST_PASSWORD,
-        allow_dev_password=True,
-    )
+    configured = configured_password("provost")
+    password = configured or generate_password()
+    result = _insert_provost(DEV_PROVOST_USERNAME, DEV_PROVOST_FULL_NAME, password)
+    generated = password if result == "created" and configured is None else None
+    return result, generated
 
 
-def _insert_provost(
-    username: str, full_name: str, password: str, *, allow_dev_password: bool
-) -> str:
+def _insert_provost(username: str, full_name: str, password: str) -> str:
     cleaned_name = full_name.strip()
     cleaned_username = username.strip()
     if not cleaned_name or not cleaned_username:
@@ -115,9 +117,7 @@ def _insert_provost(
         ).fetchone()
         if existing is not None:
             return "exists"
-        if not password_is_strong(password) and not _is_exact_dev_password(
-            cleaned_username, password, allow_dev_password
-        ):
+        if not password_is_strong(password):
             raise ValueError(PASSWORD_CLASSES_MESSAGE)
         user_id = str(uuid.uuid4())
         insert_user(
@@ -145,21 +145,13 @@ def _insert_provost(
         connection.close()
 
 
-def _is_exact_dev_password(username: str, password: str, allow_dev_password: bool) -> bool:
-    return (
-        allow_dev_password
-        and username == DEV_PROVOST_USERNAME
-        and password == DEV_PROVOST_PASSWORD
-    )
-
-
 def _main_dev_defaults() -> int:
     reason = dev_defaults_refusal()
     if reason is not None:
         print(reason, file=sys.stderr)
         return 2
     try:
-        result = create_dev_provost()
+        result, generated = create_dev_provost()
     except (ValueError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -167,6 +159,8 @@ def _main_dev_defaults() -> int:
         print("A provost account already exists. The password was not changed.")
         return 0
     print("Created the provost account.")
+    if generated is not None:
+        print(f"Generated password (shown once, save it now): {generated}")
     return 0
 
 

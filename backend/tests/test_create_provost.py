@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from app.shared.auth.password_rules import PASSWORD_CLASSES_MESSAGE
 from app.shared.auth.security import password_matches
 from app.shared.config import get_settings
-from app.shared.testing_env import production_signing_key_for_tests
+from app.shared.testing_env import fixture_password, production_signing_key_for_tests
 
 
 def _script():
@@ -25,9 +25,10 @@ def _script():
 
 def test_first_provost_is_created_once_and_can_sign_in(database_path: Path) -> None:
     module = _script()
-    secret = "Provost-Pass-1!"
+    secret = fixture_password("provost")
     assert module.create_first_provost("hall.provost", "Hall Provost", secret) == "created"
-    assert module.create_first_provost("other.provost", "Other Provost", "Other-Pass-9!") == "exists"
+    other = fixture_password("other")
+    assert module.create_first_provost("other.provost", "Other Provost", other) == "exists"
 
     connection_path = database_path
     import sqlite3
@@ -49,7 +50,7 @@ def test_first_provost_is_created_once_and_can_sign_in(database_path: Path) -> N
     assert rows[0]["username"] == "hall.provost"
     assert rows[0]["job_title"] == "Provost"
     assert password_matches(rows[0]["password_hash"], secret)
-    assert not password_matches(rows[0]["password_hash"], "Other-Pass-9!")
+    assert not password_matches(rows[0]["password_hash"], other)
 
     from app.main import app
 
@@ -67,7 +68,7 @@ def test_provost_script_refuses_a_password_argument(
     database_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     module = _script()
-    secret = "Provost-Pass-1!"
+    secret = fixture_password("provost")
     prompted: list[str] = []
 
     def prompt(_label: str = "") -> str:
@@ -90,7 +91,7 @@ def test_provost_script_prompts_and_does_not_print_the_password(
     database_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     module = _script()
-    secret = "Provost-Pass-1!"
+    secret = fixture_password("provost")
     answers = iter((secret, secret))
 
     def prompt(_label: str = "") -> str:
@@ -120,8 +121,10 @@ def test_dev_defaults_creates_the_local_provost_once(
     assert module.main(["--dev-defaults"]) == 0
     created = capsys.readouterr()
     assert "Created the provost account." in created.out
-    assert "provost123" not in created.out
-    assert "provost123" not in created.err
+    marker = "Generated password (shown once, save it now): "
+    generated = created.out.split(marker, 1)[1].strip()
+    assert module.password_is_strong(generated)
+    assert created.out.count(generated) == 1
 
     import sqlite3
 
@@ -141,7 +144,7 @@ def test_dev_defaults_creates_the_local_provost_once(
     assert len(rows) == 1
     assert rows[0]["username"] == "provost123"
     assert rows[0]["job_title"] == "Provost"
-    assert password_matches(rows[0]["password_hash"], "provost123")
+    assert password_matches(rows[0]["password_hash"], generated)
     first_hash = rows[0]["password_hash"]
 
     from app.main import app
@@ -149,7 +152,7 @@ def test_dev_defaults_creates_the_local_provost_once(
     with TestClient(app) as client:
         signed_in = client.post(
             "/api/v1/auth/login",
-            json={"username": "provost123", "password": "provost123"},
+            json={"username": "provost123", "password": generated},
         )
         assert signed_in.status_code == 200
         body = signed_in.json()
@@ -160,7 +163,7 @@ def test_dev_defaults_creates_the_local_provost_once(
     assert module.main(["--dev-defaults"]) == 0
     again = capsys.readouterr()
     assert "already exists" in again.out
-    assert "provost123" not in again.out
+    assert generated not in again.out
     connection = sqlite3.connect(database_path)
     try:
         row = connection.execute(
@@ -175,7 +178,7 @@ def test_dev_defaults_leaves_an_existing_provost(
     database_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     module = _script()
-    secret = "Provost-Pass-1!"
+    secret = fixture_password("provost")
     assert module.create_first_provost("hall.provost", "Hall Provost", secret) == "created"
     assert module.main(["--dev-defaults"]) == 0
     captured = capsys.readouterr()

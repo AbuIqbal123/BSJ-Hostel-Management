@@ -396,7 +396,7 @@ const hallPlugin = {
     "no-banned-typography": {
       meta: {
         type: "problem",
-        docs: { description: "Ban uppercase textTransform chrome and enforce loaded hall fontFamily names." },
+        docs: { description: "Ban all-caps UI (uppercase textTransform and all-caps copy) and enforce loaded hall fontFamily names." },
         schema: [],
         messages: {
           uppercase: "ALL CAPS UI chrome is forbidden. Use sentence case.",
@@ -410,7 +410,26 @@ const hallPlugin = {
           "SourceSans3_600SemiBold",
           "IBMPlexMono_500Medium",
         ]);
+        // All-caps copy: four or more capitals and no lowercase. Acronyms of up
+        // to three letters (QR, SMS, ID) stay allowed.
+        const shouty = (value) => typeof value === "string" && /[A-Z]{4,}/.test(value) && !/[a-z]/.test(value);
+        const COPY_PROPS = new Set(["title", "label", "placeholder", "accessibilityLabel"]);
         return {
+          JSXText(node) {
+            if (shouty(node.value)) {
+              context.report({ node, messageId: "uppercase" });
+            }
+          },
+          JSXExpressionContainer(node) {
+            if (node.expression.type === "Literal" && shouty(node.expression.value)) {
+              context.report({ node, messageId: "uppercase" });
+            }
+          },
+          JSXAttribute(node) {
+            if (COPY_PROPS.has(node.name?.name) && node.value?.type === "Literal" && shouty(node.value.value)) {
+              context.report({ node: node.value, messageId: "uppercase" });
+            }
+          },
           Property(node) {
             const name = keyName(node);
             if (!name || node.value?.type !== "Literal" || typeof node.value.value !== "string") {

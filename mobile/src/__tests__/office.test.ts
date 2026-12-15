@@ -54,6 +54,7 @@ import {
   type OfficeResident,
   type ResidentDraft,
 } from "@/office";
+import { testPassword } from "@/testing/credentials";
 
 const HOURS: HallHours = {
   hallName: "Begum Sultan Jahan Hall",
@@ -249,9 +250,9 @@ describe("hall office display", () => {
       role: "gate",
       jobTitle: "Gatekeeper",
       status: "active",
-      temporaryPassword: "Correct-Horse-1",
+      temporaryPassword: testPassword("gate"),
     });
-    expect(member).toMatchObject({ role: "gate", temporary_password: "Correct-Horse-1" });
+    expect(member).toMatchObject({ role: "gate", temporary_password: testPassword("gate") });
     expect(member).not.toHaveProperty("password");
     expect(
       readStaffAccount({
@@ -261,7 +262,7 @@ describe("hall office display", () => {
         role: "gate",
         job_title: "Gatekeeper",
         status: "active",
-        temporary_password: "Correct-Horse-1",
+        temporary_password: testPassword("gate"),
       }),
     ).toBeNull();
     expect(
@@ -271,7 +272,7 @@ describe("hall office display", () => {
       ),
     ).toEqual({ job_title: "Senior gatekeeper", status: "suspended" });
     expect(passwordBody("short")).toBe("Set a temporary password");
-    expect(passwordBody("Correct-Horse-1")).toEqual({ temporary_password: "Correct-Horse-1" });
+    expect(passwordBody(testPassword("gate"))).toEqual({ temporary_password: testPassword("gate") });
   });
 
   it("offers no way to create a resident: the office client has no create call", () => {

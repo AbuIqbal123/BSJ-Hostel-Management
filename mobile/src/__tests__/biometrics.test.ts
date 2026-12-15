@@ -33,6 +33,7 @@ import {
   saveBiometricCredentials,
   setBiometricSignInEnabled,
 } from "@/biometrics";
+import { testPassword } from "@/testing/credentials";
 
 describe("biometricLabelFor", () => {
   it("names Face ID on iOS facial recognition", () => {
@@ -55,15 +56,15 @@ describe("biometric sign-in lifecycle", () => {
 
   it("saves and reads credentials after preference is on", async () => {
     await setBiometricSignInEnabled(true);
-    await saveBiometricCredentials({ username: "aisha", password: "secret1" });
+    await saveBiometricCredentials({ username: "aisha", password: testPassword("biometric") });
     expect(await biometricSignInEnabled()).toBe(true);
-    expect(await readBiometricCredentials()).toEqual({ username: "aisha", password: "secret1" });
+    expect(await readBiometricCredentials()).toEqual({ username: "aisha", password: testPassword("biometric") });
     expect(await biometricSignInReady()).toBe(true);
   });
 
   it("clears preference and credentials together", async () => {
     await setBiometricSignInEnabled(true);
-    await saveBiometricCredentials({ username: "aisha", password: "secret1" });
+    await saveBiometricCredentials({ username: "aisha", password: testPassword("biometric") });
     await clearBiometricSignIn();
     expect(await biometricSignInEnabled()).toBe(false);
     expect(await readBiometricCredentials()).toBeNull();
