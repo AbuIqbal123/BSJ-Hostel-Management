@@ -11,7 +11,8 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://bsj-hostel-api-dev.fly.dev"
+        "EXPO_PUBLIC_API_URL": "https://bsj-hostel-api-dev.fly.dev",
+        "EXPO_PUBLIC_SENTRY_DSN": "https://ae0f54d40f9ae524c9362971078da834@o4508698147618816.ingest.de.sentry.io/4512599837573200"
       },
       "channel": "preview"
     },
@@ -19,7 +20,8 @@
       "distribution": "store",
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://bsj-hostel-api-dev.fly.dev"
+        "EXPO_PUBLIC_API_URL": "https://bsj-hostel-api-dev.fly.dev",
+        "EXPO_PUBLIC_SENTRY_DSN": "https://ae0f54d40f9ae524c9362971078da834@o4508698147618816.ingest.de.sentry.io/4512599837573200"
       },
       "channel": "testflight"
     },
@@ -27,7 +29,8 @@
       "distribution": "store",
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://bsj-hostel-api-dev.fly.dev"
+        "EXPO_PUBLIC_API_URL": "https://bsj-hostel-api-dev.fly.dev",
+        "EXPO_PUBLIC_SENTRY_DSN": "https://ae0f54d40f9ae524c9362971078da834@o4508698147618816.ingest.de.sentry.io/4512599837573200"
       },
       "channel": "production"
     }
