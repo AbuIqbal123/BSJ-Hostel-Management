@@ -37,7 +37,7 @@ RESIDENT_QR = "bsj:v1:test-resident-hall-pass"
 _PASSWORD_ALPHABET = string.ascii_letters + string.digits + "!@#$%&*"
 
 
-def _generate_password() -> str:
+def generate_password() -> str:
     """Strong random password that meets the hall's character-class rules."""
     while True:
         value = "".join(secrets.choice(_PASSWORD_ALPHABET) for _ in range(20))
@@ -159,7 +159,7 @@ def seed(reset_passwords: bool = False) -> SeedResult:
         if value is not None:
             result.configured.append(account.username)
             return value
-        value = _generate_password()
+        value = generate_password()
         result.generated[account.username] = value
         return value
 
