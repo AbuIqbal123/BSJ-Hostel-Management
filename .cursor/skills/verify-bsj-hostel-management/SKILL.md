@@ -38,6 +38,7 @@ Expect `200 200` and the SHA you mean to verify.
 - **Role smoke:** `BSJ_PASS_FILE="$V/seed-accounts.txt" .cursor/skills/verify-bsj-hostel-management/scripts/smoke.sh` prints one PASS or FAIL line per check across auth, role gates, resident, gate, register, the permissions queue and the office. It writes to the scratch DB only. Expect `0 fail`; on a failure read the saved body in `$BSJ_OUT`.
 - **API as a real user:** `.cursor/skills/verify-bsj-hostel-management/scripts/api.sh <username> <METHOD> <path> [json]` signs in through `/api/v1/auth/login`, caches the token (mode 600), prints `<status> <method> <path>` and the body, and saves the body to `$BSJ_OUT`. Example: `api.sh 24-GLLB-118 GET /api/v1/me/home` returns 200; `api.sh 24-GLLB-118 GET /api/v1/gate/occupancy` returns 403. Delete the token folder after a restart or key change.
 - **Contract:** `/docs` and `/openapi.json` are served from `backend/openapi.yaml`; every route there must exist or startup fails.
+- **Gate presence:** `backend/formal/Presence.tla` models presence against outing status; `backend/app/shared/tests/test_presence_property.py` checks the presence writer on the real code (run TLC with `backend/formal/run-tlc.sh`, needs Java).
 - **Mobile:** signed-in screens need Expo Go or a simulator (`e2e/README.md`); `expo-secure-store` has no web implementation, so sign-in cannot run on web. Prove data paths with `api.sh`.
 
 ## Evidence
