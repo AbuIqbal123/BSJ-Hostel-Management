@@ -2,7 +2,7 @@
 
 Run from `backend/`:
 
-    .venv/bin/python scripts/create_provost.py --username provost --full-name "Hall Provost"
+    .venv/bin/python -m scripts.create_provost --username provost --full-name "Hall Provost"
 
 The password is typed at a hidden prompt and repeated. It is never an
 argument, and this script never prints it. If a provost account already
@@ -25,19 +25,14 @@ import os
 import re
 import sys
 import uuid
-from pathlib import Path
 
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
-
-from app.dev_seed import configured_password, generate_password  # noqa: E402
-from app.shared import clock  # noqa: E402
-from app.shared.auth.accounts import insert_user  # noqa: E402
-from app.shared.auth.password_rules import PASSWORD_CLASS_PATTERN, PASSWORD_CLASSES_MESSAGE  # noqa: E402
-from app.shared.config import is_hosted  # noqa: E402
-from app.shared.db import INTEGRITY_ERRORS, create_connection  # noqa: E402
-from app.shared.migrate import migrate  # noqa: E402
+from app.dev_seed import configured_password, generate_password
+from app.shared import clock
+from app.shared.auth.accounts import insert_user
+from app.shared.auth.password_rules import PASSWORD_CLASS_PATTERN, PASSWORD_CLASSES_MESSAGE
+from app.shared.config import is_hosted
+from app.shared.db import INTEGRITY_ERRORS, create_connection
+from app.shared.migrate import migrate
 
 DEV_PROVOST_USERNAME = "provost123"
 DEV_PROVOST_FULL_NAME = "Test Provost"
