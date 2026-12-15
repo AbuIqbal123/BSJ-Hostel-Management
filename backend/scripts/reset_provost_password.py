@@ -3,7 +3,7 @@
 Run from `backend/` on the machine that opens the hall database
 (Fly SSH console or Render shell):
 
-    .venv/bin/python scripts/reset_provost_password.py
+    .venv/bin/python -m scripts.reset_provost_password
 
 The new password is typed at a hidden prompt and repeated. It is never an
 argument, and this script never prints it. The existing password rules apply.
@@ -16,24 +16,18 @@ transactional email.
 from __future__ import annotations
 
 import json
+import re
 import sys
-from pathlib import Path
 
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
-
-from app.shared import clock  # noqa: E402
-from app.shared.audit import record_audit  # noqa: E402
-from app.shared.auth.accounts import set_password  # noqa: E402
-from app.shared.auth.password_rules import (  # noqa: E402
+from app.shared import clock
+from app.shared.audit import record_audit
+from app.shared.auth.accounts import set_password
+from app.shared.auth.password_rules import (
     PASSWORD_CLASS_PATTERN,
     PASSWORD_CLASSES_MESSAGE,
 )
-from app.shared.db import create_connection  # noqa: E402
-from app.shared.migrate import migrate  # noqa: E402
-
-import re  # noqa: E402
+from app.shared.db import create_connection
+from app.shared.migrate import migrate
 
 
 def password_is_strong(value: str) -> bool:

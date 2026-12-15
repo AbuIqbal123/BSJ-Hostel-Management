@@ -19,6 +19,7 @@ import {
   scrubMessage,
   scrubTransaction,
 } from "@/observability-scrub";
+import { testPassword } from "@/testing/credentials";
 
 describe("mobile observability scrubbing", () => {
   it("redacts key-value secret pairs in messages", () => {
@@ -198,7 +199,7 @@ describe("mobile observability scrubbing", () => {
             "http.query": "q=Maryam",
             "url.query": "email=maryam@example.com",
             headers: { Authorization: "Bearer topsecret", Cookie: "c=1" },
-            body: '{"password":"secret"}',
+            body: JSON.stringify({ password: testPassword() }),
             "http.status_code": 200,
           },
         },

@@ -1,4 +1,5 @@
-# Free local secret scanning (no API key). See docs/engineering/dev-pre-commit.md.
+# Free local secret scanning (no API key). Enable with `pre-commit install`.
+# The rules, including written-out-password, live in .gitleaks.toml; CI runs the same scan.
 repos:
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.1

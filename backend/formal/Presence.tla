@@ -1,8 +1,11 @@
 ------------------------------ MODULE Presence ------------------------------
 \* Abstract model of one resident's presence vs outing status at the gate.
 \* Source of truth in the product: docs/database/database.md (presence, outings, gate scan).
-\* Covered code (sync at commit recorded in the skill):
+\* Covered code:
+\*   backend/app/shared/presence.py (the one compare-and-set presence writer)
 \*   backend/app/staff/gate/ (scan routes / records that flip presence and outing status)
+\* Checked on real code by backend/app/shared/tests/test_presence_property.py (hypothesis, in CI).
+\* Run TLC with backend/formal/run-tlc.sh (needs Java); re-run it when the covered code changes.
 \*
 \* Scope: one resident, at most one "usable" outing slot, ignore-window as a boolean.
 \* Out of scope: ordinary-hours calendar, destinations, SMS, multi-resident races.

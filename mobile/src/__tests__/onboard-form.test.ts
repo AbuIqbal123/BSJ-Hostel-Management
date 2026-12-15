@@ -1,11 +1,12 @@
 import { describe, expect, it } from "@jest/globals";
 
 import { onboardFormData } from "@/onboard-form";
+import { testPassword } from "@/testing/credentials";
 
 const BODY = {
   full_name: "Fatima Noor",
   enrolment_number: "24-GLLB-220",
-  password: "Str0ng!x",
+  password: testPassword("resident"),
   phone: "+919811112222",
   block_id: "block-b",
   room_id: "room-b-204",
@@ -20,7 +21,7 @@ describe("onboardFormData", () => {
     const form = onboardFormData(BODY, FILE, "Front");
     expect(form.get("full_name")).toBe("Fatima Noor");
     expect(form.get("enrolment_number")).toBe("24-GLLB-220");
-    expect(form.get("password")).toBe("Str0ng!x");
+    expect(form.get("password")).toBe(BODY.password);
     expect(form.get("phone")).toBe("+919811112222");
     expect(form.get("block_id")).toBe("block-b");
     expect(form.get("room_id")).toBe("room-b-204");

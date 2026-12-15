@@ -1,0 +1,13 @@
+# Gitleaks reads this file from the repo root (CI and pre-commit).
+# It keeps the default rules and adds one for written-out passwords.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "written-out-password"
+description = "Written-out password. Generate it at runtime (role_credential, fixture_password, testPassword) or read it from the environment."
+# A quoted value of 6 or more characters assigned to a password-named key.
+# Shorter values are below every hall password minimum, so they can only be
+# rejection-test inputs such as "short".
+regex = '''(?i)\b\w*pass(?:word|wd)\w*["']?\s*[:=]\s*["'][^"'\s$]{6,}["']'''
+keywords = ["pass"]
