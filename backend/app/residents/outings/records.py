@@ -243,27 +243,6 @@ def can_modify_outing(
     return not visible
 
 
-def return_is_taken(
-    connection: sqlite3.Connection,
-    resident_id: str,
-    expected_return_at: str,
-    *,
-    except_outing_id: str | None = None,
-) -> bool:
-    sql = """
-        SELECT 1 FROM outings
-        WHERE resident_id = ?
-          AND expected_return_at = ?
-          AND status IN ('planned', 'outside')
-    """
-    params: list[str] = [resident_id, expected_return_at]
-    if except_outing_id is not None:
-        sql += " AND id != ?"
-        params.append(except_outing_id)
-    row = connection.execute(sql, params).fetchone()
-    return row is not None
-
-
 def load_current_outing(
     connection: sqlite3.Connection,
     resident_id: str,
@@ -384,16 +363,6 @@ def load_upcoming_outings(
         )
         for row in planned
     ]
-
-
-def load_outing(connection: sqlite3.Connection, outing_id: str) -> OutingBody:
-    row = connection.execute(
-        OUTING_SELECT + "WHERE outings.id = ?",
-        (outing_id,),
-    ).fetchone()
-    if row is None:
-        raise LookupError(outing_id)
-    return outing_from_row(row)
 
 
 def record_outing(

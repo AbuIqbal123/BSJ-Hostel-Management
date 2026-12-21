@@ -223,11 +223,6 @@ export function readRoom(value: unknown): OfficeRoom | null {
   return { id, blockId, number, label, bedCount, status };
 }
 
-export function readRooms(value: unknown): OfficeRoom[] | null {
-  const page = readPage(value, readRoom);
-  return page ? page.items : null;
-}
-
 export type OfficePlace = {
   id: string;
   name: string;

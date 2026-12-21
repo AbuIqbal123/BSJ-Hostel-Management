@@ -126,14 +126,6 @@ def load_guest_identity_state(
     return row["host_resident_id"], metadata_from_row(row, "guest_identity_")
 
 
-def load_guest_identity(
-    connection: sqlite3.Connection, guest_stay_id: str
-) -> IdentityMetadata | None:
-    """Metadata when the blob row exists. None when the document is missing."""
-    _host_id, meta = load_guest_identity_state(connection, guest_stay_id)
-    return meta
-
-
 def load_guest_identity_file_state(
     connection: sqlite3.Connection, guest_stay_id: str
 ) -> tuple[str | None, tuple[bytes, str] | None]:
@@ -162,13 +154,6 @@ def load_guest_identity_file_state(
     if meta is None:
         return row["host_resident_id"], None
     return row["host_resident_id"], (documents.stored_bytes(row["content"]), meta.content_type)
-
-
-def load_guest_identity_file(
-    connection: sqlite3.Connection, guest_stay_id: str
-) -> tuple[bytes, str] | None:
-    _host_id, loaded = load_guest_identity_file_state(connection, guest_stay_id)
-    return loaded
 
 
 def download_name(guest_stay_id: str, content_type: str) -> str:

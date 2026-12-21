@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict
 from app.residents.outings.records import (
     LATE_NOW_CLAUSE,
     LATE_PAST_CLAUSE,
-    OUTING_SELECT,
     OutingBody,
     outing_from_row,
 )
@@ -348,23 +347,6 @@ def list_register(
         if row["id"] is not None
     ]
     return RegisterPage(total=total, limit=limit, offset=offset, items=items)
-
-
-def load_open_outing(
-    connection: sqlite3.Connection, resident_id: str
-) -> OutingBody | None:
-    row = connection.execute(
-        OUTING_SELECT
-        + """
-        WHERE outings.resident_id = ?
-          AND outings.status = 'outside'
-        LIMIT 1
-        """,
-        (resident_id,),
-    ).fetchone()
-    if row is None:
-        return None
-    return outing_from_row(row)
 
 
 def guardian_notice_for(
@@ -714,18 +696,6 @@ JOIN blocks ON blocks.id = rooms.block_id
 LEFT JOIN users AS decider ON decider.id = events.decider_id
 """
 
-# The caller's view of EVENTS_SQL: adds read_at. Needs :now, :user_id, :mark.
-READ_EVENTS_SQL = f"""
-SELECT read_events.*,
-       CASE
-         WHEN reads.read_at IS NOT NULL THEN reads.read_at
-         WHEN read_events.occurred_at <= :mark THEN :mark
-       END AS read_at
-FROM ({EVENTS_SQL}) AS read_events
-LEFT JOIN staff_notification_reads AS reads
-  ON reads.user_id = :user_id AND reads.notification_id = read_events.id
-"""
-
 
 def notifications_read_at(connection: sqlite3.Connection, user_id: str) -> str:
     """Her mark-all instant. Before her first mark-all, her account creation."""
@@ -738,10 +708,6 @@ def notifications_read_at(connection: sqlite3.Connection, user_id: str) -> str:
         (user_id,),
     ).fetchone()
     return "" if row is None or row[0] is None else row[0]
-
-
-def _read_params(connection: sqlite3.Connection, user_id: str, now_text: str) -> dict:
-    return {"now": now_text, "user_id": user_id, "mark": notifications_read_at(connection, user_id)}
 
 
 def unread_count(
