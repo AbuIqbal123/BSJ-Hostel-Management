@@ -109,14 +109,6 @@ def load_evidence_state(
     return True, (documents.stored_bytes(row["content"]), content_type)
 
 
-def load_evidence(
-    connection: sqlite3.Connection, guest_stay_id: str
-) -> tuple[bytes, str] | None:
-    """Return the blob and the stored type. None when the blob row is missing."""
-    _exists, loaded = load_evidence_state(connection, guest_stay_id)
-    return loaded
-
-
 def clear_evidence(connection: sqlite3.Connection, guest_stay_id: str) -> bool:
     cursor = connection.execute(
         "DELETE FROM guest_stay_payment_evidence WHERE guest_stay_id = ?",

@@ -420,28 +420,6 @@ def list_rooms(
     )
 
 
-def load_room(connection: sqlite3.Connection, room_id: str) -> Room | None:
-    row = connection.execute(
-        f"""
-        SELECT {', '.join(ROOM_COLUMNS)}
-        FROM rooms
-        WHERE id = ?
-        """,
-        (room_id,),
-    ).fetchone()
-    if row is None:
-        return None
-    return row_to_room(row)
-
-
-def residents_in_room(connection: sqlite3.Connection, room_id: str) -> int:
-    row = connection.execute(
-        "SELECT COUNT(*) AS n FROM residents WHERE room_id = ?",
-        (room_id,),
-    ).fetchone()
-    return int(row["n"])
-
-
 DESTINATION_COLUMNS = ("id", "name", "is_other", "is_active")
 
 
@@ -677,22 +655,6 @@ def list_resident_accounts(
 
 def new_hall_pass_token() -> str:
     return f"bsj:v1:{secrets.token_urlsafe(32)}"
-
-
-def room_exists(connection: sqlite3.Connection, room_id: str) -> bool:
-    row = connection.execute(
-        "SELECT 1 FROM rooms WHERE id = ?",
-        (room_id,),
-    ).fetchone()
-    return row is not None
-
-
-def room_is_active(connection: sqlite3.Connection, room_id: str) -> bool:
-    row = connection.execute(
-        "SELECT is_active FROM rooms WHERE id = ?",
-        (room_id,),
-    ).fetchone()
-    return row is not None and int(row["is_active"]) == 1
 
 
 def room_has_capacity(

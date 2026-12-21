@@ -76,35 +76,6 @@ class DecisionSummary:
     waiting_on_provost: bool
 
 
-def awaiting_roommate_sql() -> str:
-    """Pending stays this resident still has to decide as a current roommate.
-
-    Bind her user id twice: once for the room, then for the missing decision.
-    """
-    return """
-    guest_stays.status = 'pending'
-    AND EXISTS (
-      SELECT 1
-      FROM residents AS host_resident
-      JOIN residents AS roommate
-        ON roommate.room_id = host_resident.room_id
-       AND roommate.user_id <> host_resident.user_id
-      JOIN users AS roommate_user ON roommate_user.id = roommate.user_id
-      WHERE host_resident.user_id = guest_stays.host_resident_id
-        AND roommate.user_id = ?
-        AND roommate_user.status = 'active'
-    )
-    AND NOT EXISTS (
-      SELECT 1
-      FROM guest_stay_decisions
-      WHERE guest_stay_id = guest_stays.id
-        AND actor_user_id = ?
-        AND role = 'roommate'
-    )
-    AND guest_stays.guest_identity_uploaded_at IS NOT NULL
-    """
-
-
 def decision_summary(
     connection: sqlite3.Connection,
     *,
@@ -322,23 +293,6 @@ def _reject(
         updated_at=now_text,
         fields=fields,
     )
-
-
-def _approving_provost(
-    connection: sqlite3.Connection, guest_stay_id: str
-) -> tuple | None:
-    return connection.execute(
-        """
-        SELECT actor_user_id, note
-        FROM guest_stay_decisions
-        WHERE guest_stay_id = ?
-          AND role = 'provost'
-          AND decision = 'approved'
-        ORDER BY decided_at
-        LIMIT 1
-        """,
-        (guest_stay_id,),
-    ).fetchone()
 
 
 def _mark_approved(

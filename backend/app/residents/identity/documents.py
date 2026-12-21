@@ -274,27 +274,6 @@ def load_identity_file(
     return loaded
 
 
-def clear_identity_document(connection: sqlite3.Connection, resident_user_id: str) -> None:
-    connection.execute(
-        "DELETE FROM resident_identity_documents WHERE resident_user_id = ?",
-        (resident_user_id,),
-    )
-    connection.execute(
-        """
-        UPDATE residents
-        SET
-          identity_document_kind = NULL,
-          identity_document_note = NULL,
-          identity_document_original_name = NULL,
-          identity_document_content_type = NULL,
-          identity_document_uploaded_at = NULL,
-          identity_document_uploaded_by = NULL
-        WHERE user_id = ?
-        """,
-        (resident_user_id,),
-    )
-
-
 def download_name(resident_user_id: str, content_type: str) -> str:
     return f"identity-document-{resident_user_id}.{documents.extension_for(content_type)}"
 
